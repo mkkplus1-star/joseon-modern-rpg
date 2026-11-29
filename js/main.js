@@ -8,7 +8,6 @@
     Sound.load();
     UI.renderStart();
     bind();
-    // 저장이 있으면 시작 화면에 이어하기가 보인다.
     if(G.state) UI.render();
   }
 
@@ -22,7 +21,6 @@
   }
 
   function onClick(e){
-    const root = document.getElementById('modal-root');
     const target = e.target;
 
     // 오버레이 바깥 클릭
@@ -30,7 +28,6 @@
     if(ov && target === ov){
       const sheet = ov.querySelector('.sheet');
       if(sheet && !sheet.querySelector('[data-ui="event-done"]') && !sheet.querySelector('[data-tactic]') && !sheet.querySelector('[data-heir]')){
-        // 진행 중인 사건/전투/계승은 닫지 않는다
         if(!G.pendingEvent && !G.pendingDeath && !(G.battle && !G.battle.result)){
           UI.close();
         }
@@ -47,6 +44,7 @@
       else if(k==='char') UI.openChar();
       else if(k==='family') UI.openFamily();
       else if(k==='chronicle') UI.openChronicle();
+      else if(k==='figures') UI.openFigures();
       else if(k==='menu') UI.openMenu();
       else if(k==='sound'){
         const on = Sound.toggle();
@@ -55,10 +53,44 @@
       return;
     }
 
-    const place = target.closest('[data-place]');
-    if(place){
+    const hub = target.closest('[data-hub]');
+    if(hub){
       Sound.play('page');
-      UI.openPlace(place.dataset.place);
+      UI.openHub(hub.dataset.hub);
+      return;
+    }
+
+    const fig = target.closest('[data-fig]');
+    if(fig){
+      Sound.play('page');
+      UI.openFigure(fig.dataset.fig);
+      return;
+    }
+
+    const figBtn = target.closest('[data-fig-act]');
+    if(figBtn){
+      const [id,kind] = figBtn.dataset.figAct.split(':');
+      const r = figAct(id, kind);
+      if(!r || r.ok === false){
+        if(r && r.msg) UI.toast(r.msg, 'bad');
+        return;
+      }
+      Sound.play(r.tone==='bad'?'bad':(r.tone==='good'?'good':'click'));
+      if(r.tierUp) UI.toast('인연이 깊어졌다.', 'good');
+      UI.render();
+      if(r.event){ UI.openEvent(r.event); return; }
+      UI.openFigure(id);
+      return;
+    }
+
+    const focus = target.closest('[data-focus]');
+    if(focus){
+      const r = chooseFocus(focus.dataset.focus);
+      if(!r || r.ok === false){ UI.toast((r&&r.msg)||'고를 수 없다.', 'bad'); return; }
+      Sound.play('good');
+      UI.render();
+      UI.openNation();
+      UI.toast(`국가 중점 «${r.text}» 결정`, 'good');
       return;
     }
 
@@ -67,15 +99,22 @@
 
     const act = target.closest('[data-do]');
     if(act){
-      const [type,id] = act.dataset.do.split(':');
-      const res = doAction(type, id);
+      const [hubId,id] = act.dataset.do.split(':');
+      const res = doAction(hubId, id);
       if(!res || res.ok === false){
         if(res && res.msg) UI.toast(res.msg, 'bad');
+        return;
+      }
+      if(res.silent){
+        if(res.modal==='figures') UI.openFigures();
+        else if(res.modal==='nation') UI.openNation();
         return;
       }
       Sound.play(res.tone==='bad'?'bad':(res.tone==='good'?'good':'click'));
       UI.render();
       if(res.modal === 'match'){ UI.openMatch(); }
+      else if(res.modal === 'figures'){ UI.openFigures(); }
+      else if(res.modal === 'nation'){ UI.openNation(); }
       else { UI.refreshPlace(); UI.after(); }
       return;
     }
@@ -153,12 +192,13 @@
         if(loadGame()){
           UI.close(); UI.render(); UI.toast('기록을 불러왔다.');
           Sound.play('good');
-          if(G.pendingDeath) UI.after();
-          else UI.after();
+          UI.after();
         } else UI.toast('저장된 기록이 없다.','bad');
         break;
       }
       case 'help': UI.openHelp(); break;
+      case 'figures': UI.openFigures(); break;
+      case 'nation': UI.openNation(); break;
       case 'sound': {
         const on = Sound.toggle();
         UI.openMenu();
@@ -191,6 +231,14 @@
       case 'line-end':
         UI.openEnding({title:'가문의 단절', text:'후계자 없이 이름이 끊겼다. 마지막 사람의 이야기만 남았다.'});
         break;
+      case 'adopt-heir': {
+        const r = adoptHeir();
+        if(!r.ok){ UI.toast(r.msg,'bad'); return; }
+        Sound.play('birth');
+        UI.toast(`${r.name}, 이제 가문의 아이가 되었다.`);
+        UI.openDeath();
+        break;
+      }
     }
   }
 
@@ -263,7 +311,6 @@
       `,
       foot:`<button class="btn ghost" data-ui="close">닫기</button><button class="btn primary" data-ui="import-apply">붙여넣은 내용 불러오기</button>`
     });
-    // import-apply는 아래 위임에서 처리
     document.querySelector('[data-ui="import-apply"]').addEventListener('click', ()=>{
       const t = document.getElementById('import-text');
       if(t && importSave(t.value)){ UI.close(); UI.render(); UI.toast('기록을 불러왔다.'); }

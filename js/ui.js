@@ -1,5 +1,5 @@
 /* ==========================================================================
-   ui.js — 화면 · 모달 · 입력 처리
+   ui.js — 화면 · 핵심 메뉴 · 인물 · 국가 정세 · 모달
    ========================================================================== */
 
 const UI = {
@@ -62,17 +62,26 @@ const UI = {
         <div class="create-head">
           <div class="ck">A FAMILY CHRONICLE · 1864 — 2026</div>
           <h1>가문의 세기</h1>
-          <p>조선 후기 1864년, 이름 하나로 시작한다.<br>결혼하고 낳고, 때로는 죽고, 자식에게 이름을 넘긴다.<br>162년의 역사가 당신의 선택으로 조금씩 달라진다.</p>
+          <p>조선 후기 1864년, 이름 하나로 시작한다.<br>다섯 개의 메뉴로 살아가고, 시대의 인물과 인연을 맺는다.<br>162년의 국운과 가문의 운명이 함께 흐른다.</p>
         </div>
         <div style="display:flex;gap:7px;margin:2px 0 10px">
           <button class="btn primary" data-ui="create" style="flex:2">새 가문 시작 ▸</button>
           ${has?'<button class="btn" data-ui="continue" style="flex:1">이어하기</button>':'<button class="btn ghost" data-ui="help" style="flex:1">도움말</button>'}
         </div>
-        <p class="note">돈은 쉽게 떨어지고, 몸은 늙고, 총은 예고 없이 온다. 배우자를 얻지 못하면 가문은 한 세대에서 끝난다. 매달 자동 저장된다.</p>
+        <p class="note">이제 난이도는 한결 부드럽다. 초기 자금과 식량이 넉넉하고, 빚과 질병의 압박도 줄었다. 배우자를 얻고 자녀를 키우면 가문은 이어진다. 매달 자동 저장된다.</p>
         <div class="create-step" style="margin-top:12px">
           <div class="cs-n">THE TIMES</div>
           <h3>지나갈 여덟 개의 시대</h3>
           <div class="timeline">${eras}</div>
+        </div>
+        <div class="create-step">
+          <div class="cs-n">HOW TO PLAY</div>
+          <h3>다섯 개의 메뉴, 하나의 시대</h3>
+          <div class="list">
+            <div class="row"><div><div class="rn">생업 · 수련 · 교류 · 정세 · 가문</div><div class="rd">장소 열네 곳 대신 다섯 개의 핵심 메뉴로 움직인다.</div></div></div>
+            <div class="row"><div><div class="rn">시대의 인물</div><div class="rd">흥선대원군부터 김구, 박정희, 정주영까지. 만나고 선물하고 함께 움직여 인연을 쌓는다.</div></div></div>
+            <div class="row"><div><div class="rn">국가 정세</div><div class="rd">안정도·국방·산업과 열강의 영향력, 그리고 국가 중점을 고른다.</div></div></div>
+          </div>
         </div>
         <p class="center small dim" style="margin-top:14px">1864년 3월 · 한성 · 162년의 기록</p>
       </div>`;
@@ -137,8 +146,8 @@ const UI = {
           <div class="cs-n">03 · 재주</div>
           <h3>타고난 능력치 <span class="small dim">(남은 포인트 <b id="cr-pool">${pool}</b>)</span></h3>
           ${rows}
-          <p class="note">능력치는 지략·무예·상술·인맥·체력. 판정은 이 값과 난이도의 차이로 결정된다. 낮은 능력치는 실패와 부상으로 돌아온다.</p>
-          <p class="note warn" style="border-color:var(--bad)">출신에 따라 시작 자금·명성·명예가 다르다.</p>
+          <p class="note">능력치는 지략·무예·상술·인맥·체력. 판정은 이 값과 난이도의 차이로 결정된다. 실패는 부상·수배·손실로 돌아온다.</p>
+          <p class="note" style="border-color:var(--good)">출신에 따라 시작 자금·명성·명예가 다르다. 초기 자금은 넉넉하게 조정되었다.</p>
         </div>
         <div style="display:flex;gap:6px;margin-top:4px">
           <button class="btn ghost" data-ui="start" style="flex:0 0 90px">← 뒤로</button>
@@ -179,11 +188,12 @@ const UI = {
   firstSteps(){
     const body = `
       <div class="event-art"><span class="glyph">始</span><span class="yr">1864</span></div>
-      <p class="ev-text">당신은 이제 <em>${UI.esc(G.state.pc.name)}</em>. 한 달에 <em>행동 3회</em>가 주어진다. 장소를 골라 움직이고, <em>다음 달</em>을 누르면 세상이 흐른다.</p>
+      <p class="ev-text">당신은 이제 <em>${UI.esc(G.state.pc.name)}</em>. 한 달에 <em>행동 3회</em>가 주어진다. 다섯 개의 메뉴 중 하나를 골라 움직이고, <em>다음 달</em>을 누르면 세상이 흐른다.</p>
       <div class="list">
-        <div class="row"><div><div class="rn">① 돈과 밥</div><div class="rd">매달 생활비와 식량이 나간다. 일자리나 장사로 벌어라.</div></div></div>
-        <div class="row"><div><div class="rn">② 몸과 이름</div><div class="rd">건강이 0이 되면 죽는다. 명성과 명예는 후손에게 남는다.</div></div></div>
-        <div class="row"><div><div class="rn">③ 가문</div><div class="rd">저택에서 혼인하고 자녀를 가르쳐라. 죽으면 자녀가 잇는다.</div></div></div>
+        <div class="row"><div><div class="rn">① 생업 · 수련</div><div class="rd">일하고 벌고, 몸과 머리를 기른다. 돈과 건강이 삶의 바닥이다.</div></div></div>
+        <div class="row"><div><div class="rn">② 교류 · 인연</div><div class="rd">시대의 인물을 만나 호감과 신뢰를 쌓는다. 인연은 자금과 기회가 된다.</div></div></div>
+        <div class="row"><div><div class="rn">③ 정세 · 국가 중점</div><div class="rd">안정도·국방·산업과 열강의 판도가 당신의 선택에 따라 움직인다.</div></div></div>
+        <div class="row"><div><div class="rn">④ 가문</div><div class="rd">혼인하고 자녀를 가르친다. 죽으면 자녀가 가문을 잇는다.</div></div></div>
       </div>`;
     UI.open({kicker:'첫걸음', title:'가문의 첫 장', body, foot:'<button class="btn primary" data-ui="close">시작한다</button>'});
   },
@@ -217,14 +227,14 @@ const UI = {
     document.getElementById('brand-seal').innerHTML = `<span>${s.pc.surname.slice(0,1)}</span>`;
 
     const chips = [
-      {i:'나이', v:s.pc.age+'세', cls:''},
       {i:'자금', v:moneyCompact(s.money), cls: s.money < 2 ? 'low':''},
       {i:'식량', v:Math.floor(s.food)+'가마', cls: s.food < 2 ? 'low':''},
       {i:'건강', v:Math.round(s.pc.health), cls: s.pc.health < 30 ? 'low':'high'},
       {i:'명성', v:Math.round(s.pc.fame), cls:''},
       {i:'명예', v:Math.round(s.pc.honor), cls: s.pc.honor < 20?'low':''},
       {i:'수배', v:Math.round(s.wanted), cls: s.wanted > 0 ? 'warn':''},
-      {i:'부채', v: s.debt > 0 ? moneyCompact(s.debt) : '—', cls: s.debt > 0 ? 'warn':''}
+      {i:'부채', v: s.debt > 0 ? moneyCompact(s.debt) : '—', cls: s.debt > 0 ? 'warn':''},
+      {i:'인연', v: (s.statsLife.figures||0) + '명', cls:''}
     ];
     document.getElementById('resbar').innerHTML = chips.map(c=>
       `<div class="chip ${c.cls}"><i>${c.i}</i><b>${c.v}</b></div>`
@@ -232,8 +242,45 @@ const UI = {
     const nb = document.getElementById('btn-next');
     if(nb){
       nb.classList.toggle('ready', s.ap <= 0 && !s.ended);
-      nb.textContent = s.ap <= 0 ? '다음 달 ▸' : `다음 달 ▸`;
+      nb.textContent = '다음 달 ▸';
     }
+  },
+
+  renderNationPanel(){
+    const v = nationView();
+    const bar = (label,val,cls)=>`
+      <div class="natbar ${cls||''}">
+        <div class="nb-t"><span>${label}</span><b>${val}</b></div>
+        <div class="bar"><i style="width:${val}%"></i></div>
+      </div>`;
+    const powers = v.powers.map(p=>`
+      <div class="power">
+        <span class="pn">${UI.esc(p.name)}</span>
+        <div class="bar"><i style="width:${p.pct}%"></i></div>
+        <b>${p.pct}</b>
+      </div>`).join('');
+    const focusTxt = v.focused
+      ? (v.focuses.find(f=>f.id===v.focused)||{}).name || '완료'
+      : '미정 · 정세에서 고른다 (행동 2)';
+    return `
+      <section class="nation" aria-label="국가 정세">
+        <div class="nation-head">
+          <div class="nh-left">
+            <div class="nh-k">국가 정세 · NATIONAL SITUATION</div>
+            <div class="nh-t">${UI.esc(v.name)} <span>${UI.esc(v.ruler)}</span></div>
+          </div>
+          <button class="btn ghost small" data-ui="nation">판도 ▸</button>
+        </div>
+        <div class="nat-grid">
+          ${bar('안정도', v.stability, v.stability<35?'bad':'')}
+          ${bar('국방', v.defense, '')}
+          ${bar('산업', v.industry, 'good')}
+        </div>
+        <div class="powers">${powers}</div>
+        <div class="focus-line ${v.focused?'done':''}">
+          <span>국가 중점</span><b>${UI.esc(focusTxt)}</b>
+        </div>
+      </section>`;
   },
 
   renderStage(){
@@ -241,11 +288,9 @@ const UI = {
     const view = document.getElementById('view');
     const city = CITIES[s.city] || CITIES.hanseong;
     const cname = city.names[s.era] || city.key;
-    const locs = locsFor(s.city);
     const e = ERA_MAP[s.era];
     const tags = [
       `${UI.season()}`,
-      `${city.region}`,
       s.pc.job ? s.pc.job.name : '무직',
       `가족 ${household()}명`
     ];
@@ -254,26 +299,36 @@ const UI = {
     const nextH = HISTORY.find(x=>!s.seen.includes(x.id) && (x.y > s.year || (x.y===s.year && (x.m||1) > s.month)) && (!x.cond || x.cond(s)));
     if(nextH) tags.push(`다음 역사 ${nextH.y} · ${nextH.title}`);
     const warns = [];
-    if(s.food < 2) warns.push('식량이 거의 없다 · 장시에서 곡식을 사라');
-    if(s.money < 1) warns.push('자금이 바닥났다 · 일자리나 장사를 찾아라');
-    if(s.pc.health < 35) warns.push('건강이 위태롭다 · 약방에 가라');
+    if(s.food < 2) warns.push('식량이 거의 없다 · 생업에서 곡식을 사라');
+    if(s.money < 1) warns.push('자금이 바닥났다 · 생업에서 일하라');
+    if(s.pc.health < 35) warns.push('건강이 위태롭다 · 수련에서 치료하라');
     if(s.debt > 0) warns.push('빚에 이자가 붙는다');
 
-    const places = locs.map(t=>{
-      const d = LOC_TYPES[t];
-      if(!d) return '';
-      const acts = actionsFor(t).length;
-      return `<button class="place" data-place="${t}">
-        <span class="glyph">${d.glyph}</span>
-        <span style="min-width:0">
-          <span class="pn">${UI.esc(UI.placeName(t))}</span>
-          <span class="pd">${UI.esc(UI.placeDesc(t))}</span>
-          <span class="pm">${acts}가지 행동</span>
+    const hubs = HUBS.map(h=>{
+      const n = hubActions(h.id).length;
+      return `<button class="hub" data-hub="${h.id}">
+        <span class="hglyph">${h.glyph}</span>
+        <span class="hbody">
+          <span class="hn">${UI.esc(hubName(h.id))}</span>
+          <span class="hd">${UI.esc(h.desc)}</span>
         </span>
+        <span class="hcount">${n}</span>
       </button>`;
     }).join('');
 
-    const logs = s.log.slice(0,7).map(l=>`
+    const figs = figList();
+    const shown = figs.slice(0,4);
+    const figCards = shown.map(f=>`
+      <button class="figcard ${f.met?'met':''}" data-fig="${f.id}">
+        <span class="fglyph">${f.glyph}</span>
+        <span class="fbody">
+          <span class="fname">${UI.esc(f.name)} <em>${UI.esc(f.tierName)}</em></span>
+          <span class="fsub">${UI.esc(f.title)} · ${f.here?'이 도시':'외지'}</span>
+          <span class="bondbar"><i style="width:${f.score}%"></i></span>
+        </span>
+      </button>`).join('');
+
+    const logs = s.log.slice(0,8).map(l=>`
       <div class="jentry ${l.tone}"><span class="jt">${l.d}</span>${UI.esc(l.text)}</div>
     `).join('');
 
@@ -284,8 +339,11 @@ const UI = {
         <p>${UI.esc(city.desc[s.era] || '')}</p>
         <div class="hero-tags">${tags.map(t=>`<span class="tag">${UI.esc(t)}</span>`).join('')}${warns.map(t=>`<span class="tag hero-warn">${UI.esc(t)}</span>`).join('')}</div>
       </section>
-      <div class="section-head"><h2>갈 수 있는 곳</h2><span>${e.tagline}</span><div class="rule"></div></div>
-      <div class="places">${places}</div>
+      ${UI.renderNationPanel()}
+      <div class="section-head"><h2>핵심 메뉴</h2><span>${e.tagline}</span><div class="rule"></div></div>
+      <div class="hubs">${hubs}</div>
+      <div class="section-head"><h2>시대의 인연</h2><span>${figs.filter(f=>f.met).length}명과 만남</span><div class="rule"></div></div>
+      <div class="figs">${figCards || '<div class="jentry fade">이 시대에 만날 수 있는 인물이 아직 없다.</div>'}</div>
       <div class="section-head"><h2>기록</h2><span>${s.year}.${String(s.month).padStart(2,'0')}</span><div class="rule"></div></div>
       <div class="journal"><div class="jtitle">최근의 일</div>${logs || '<div class="jentry fade">아직 아무 일도 일어나지 않았다.</div>'}</div>
     `;
@@ -335,35 +393,174 @@ const UI = {
     setTimeout(()=>{ el.remove(); }, 3000);
   },
 
-  /* ---------- 장소 ---------- */
-  openPlace(type){
+  /* ---------- 핵심 메뉴(허브) ---------- */
+  openHub(hub){
     const s = G.state;
     if(!s) return;
-    UI.current = {kind:'place', type};
-    const acts = actionsFor(type);
+    UI.current = {kind:'hub', hub};
+    const acts = hubActions(hub);
     const money = s.money;
     const body = acts.map(a=>{
       const afford = !a.cost || money >= a.cost;
       const dis = (!afford || s.ap <= 0) ? 'disabled' : '';
       const cost = a.cost ? moneyText(a.cost) : '무료';
-      return `<button class="act" data-do="${type}:${a.id}" ${dis}>
+      const free = (a.id==='figures' || a.id==='focus');
+      return `<button class="act" data-do="${hub}:${a.id}" ${dis}>
         <div><div class="an">${a.name}</div><div class="ad">${a.desc}</div></div>
-        <div class="ac">${afford?cost:'<span class="bad">부족</span>'}<span class="cost">행동 1</span></div>
+        <div class="ac">${afford?cost:'<span class="bad">부족</span>'}<span class="cost">${free?'창 열기':'행동 1'}</span></div>
       </button>`;
     }).join('');
+    const extra = hub==='state' ? `<p class="note mt8">국가 중점을 정하면 안정도·국방·산업과 열강의 판도가 움직인다. 시대마다 한 번씩 고를 수 있다.</p>` : '';
+    const extra2 = hub==='social' ? `<p class="note mt8">인연은 호감과 신뢰로 깊어진다. 지인·친한 사이·동지·각별한 인연마다 열리는 것이 다르다.</p>` : '';
     UI.open({
-      kicker:`${cityName(s.city)} · ${UI.placeName(type)}`,
-      title: UI.placeName(type),
-      sub: UI.placeDesc(type),
-      body: `<div class="note">${moneyText(s.money)} 보유 · 행동 ${s.ap}/${s.apMax}</div>${body}`,
+      kicker:`${cityName(s.city)} · ${hubName(hub)}`,
+      title: hubName(hub),
+      sub: HUB_MAP[hub] ? HUB_MAP[hub].desc : '',
+      body: `<div class="note">${moneyText(s.money)} 보유 · 행동 ${s.ap}/${s.apMax}</div>${body}${extra}${extra2}`,
       foot:'<button class="btn ghost" data-ui="close">나가기</button>'
     });
   },
 
   refreshPlace(){
-    if(UI.current && UI.current.kind==='place'){
-      UI.openPlace(UI.current.type);
+    if(UI.current && UI.current.kind==='hub'){
+      UI.openHub(UI.current.hub);
     }
+  },
+
+  /* ---------- 역사 인물 ---------- */
+  openFigures(){
+    const s = G.state;
+    const list = figList();
+    const body = list.map(f=>`
+      <button class="figrow ${f.met?'met':''}" data-fig="${f.id}">
+        <div class="fglyph">${f.glyph}</div>
+        <div class="fmain">
+          <div class="fname">${UI.esc(f.name)} <span class="pill">${f.tierName}</span> ${f.here?'':'<span class="pill">외지</span>'}</div>
+          <div class="fsub">${UI.esc(f.title)} · ${UI.esc(f.field)} · ${f.here?'이 도시에 있음':UI.esc(cityName(f.city)+'에 있음')}</div>
+          <div class="bondbar"><i style="width:${f.score}%"></i></div>
+          <div class="fstats">호감 ${f.aff} · 신뢰 ${f.trust}${f.met?'':' · 아직 만나지 못함'}</div>
+        </div>
+      </button>`).join('');
+    UI.open({
+      kicker:'교류 · 시대의 사람들', title:'역사 인물',
+      sub:`${ERA_MAP[s.era].name} · ${s.year}년에 만날 수 있는 사람들`,
+      wide:true,
+      body:`<div class="figlist">${body || '<p class="note">이 시대에 만날 수 있는 인물이 없다.</p>'}</div>
+        <p class="note mt12">만나고, 이야기하고, 선물하고, 함께 움직이면 인연이 깊어진다. 인연이 깊으면 자금·관직·사업 기회와 전용 사건이 열리고, 마지막 엔딩도 달라진다.</p>`,
+      foot:'<button class="btn ghost" data-ui="close">닫기</button>'
+    });
+  },
+
+  openFigure(id){
+    const s = G.state;
+    const f = FIG_MAP[id];
+    if(!f) return;
+    const fs = figState(id);
+    const fv = figList().find(x=>x.id===id) || {};
+    const tier = bondTier(fs);
+    const bondText = tier>=2 ? f.bond[Math.min(tier-2,3)] : (fs.met ? '아직 서로를 알아 가는 중이다.' : '만나지 못했다.');
+    const here = f.cities.includes(s.city);
+    const canMeet = s.ap >= 1;
+    const cost = '0.6';
+    const acts = [];
+    if(!fs.met){
+      acts.push(`<button class="act" data-fig-act="${id}:meet" ${here&&canMeet?'':'disabled'}>
+        <div><div class="an">찾아가 만난다</div><div class="ad">첫인사를 나누고 인연을 시작한다.</div></div>
+        <div class="ac">무료<span class="cost">행동 1</span></div></button>`);
+    } else {
+      acts.push(`<button class="act" data-fig-act="${id}:talk" ${here&&canMeet?'':'disabled'}>
+        <div><div class="an">이야기를 나눈다</div><div class="ad">호감과 신뢰를 조금씩 쌓는다.</div></div>
+        <div class="ac">무료<span class="cost">행동 1</span></div></button>`);
+      acts.push(`<button class="act" data-fig-act="${id}:gift" ${here&&s.money>=0.6?'':'disabled'}>
+        <div><div class="an">선물을 드린다</div><div class="ad">${UI.esc(f.like)}을(를) 좋아한다.</div></div>
+        <div class="ac">${moneyText(0.6)}<span class="cost">행동 1</span></div></button>`);
+      acts.push(`<button class="act" data-fig-act="${id}:joint" ${here&&canMeet?'':'disabled'}>
+        <div><div class="an">함께 움직인다</div><div class="ad">공동 행동. 신뢰가 크게 오르고 시대에 따라 위험이 따른다.</div></div>
+        <div class="ac">무료<span class="cost">행동 1</span></div></button>`);
+      if(fv.canSupport) acts.push(`<button class="act" data-fig-act="${id}:support">
+        <div><div class="an">도움을 청한다</div><div class="ad">${UI.esc(f.support.text)}</div></div>
+        <div class="ac">후원<span class="cost">자금 지원</span></div></button>`);
+      if(fv.canOpp) acts.push(`<button class="act" data-fig-act="${id}:opportunity">
+        <div><div class="an">기회를 청한다</div><div class="ad">${UI.esc(f.opportunity.text)}</div></div>
+        <div class="ac">기회<span class="cost">동지 이상</span></div></button>`);
+      if(fv.canEvent) acts.push(`<button class="act" data-fig-act="${id}:event">
+        <div><div class="an">인연의 사건</div><div class="ad">${UI.esc(f.event.title)} — 그 사람과 얽힌 갈림길.</div></div>
+        <div class="ac">사건<span class="cost">친한 사이 이상</span></div></button>`);
+    }
+    UI.open({
+      kicker:`${f.eras.map(x=>ERA_MAP[x].name).join(' · ')} · ${f.field}`,
+      title:`${UI.esc(f.name)} <span class="pill">${UI.esc(f.title)}</span>`,
+      sub:`${UI.esc(f.intro)}`,
+      body:`
+        <div class="fig-hero"><span class="fglyph big">${f.glyph}</span>
+          <div>
+            <div class="fig-tier">${BOND_TIERS[tier].name} ${fs.met?`<span class="dim small">· 호감 ${Math.round(fs.aff)} · 신뢰 ${Math.round(fs.trust)}</span>`:''}</div>
+            <div class="bondbar big"><i style="width:${Math.round(bondScore(fs))}%"></i></div>
+            <div class="small dim">${UI.esc(bondText)}</div>
+          </div>
+        </div>
+        <div class="kv mt12">
+          <div class="k"><i>성향</i><b style="font-size:12px">${UI.esc(f.like)}</b></div>
+          <div class="k"><i>활동</i><b style="font-size:12px">${f.y[0]}—${f.y[1]}</b></div>
+        </div>
+        <p class="note">${UI.esc(f.perk)}</p>
+        ${here?'':'<p class="note warn">'+UI.esc(f.name)+'은(는) 지금 '+UI.esc(cityName(f.cities[0]))+'에 있다. 지도에서 이동해야 만날 수 있다.</p>'}
+        ${acts.join('')}
+        <div class="divider"></div>
+        <p class="note">인연 등급: 면식 → 지인(25) → 친한 사이(45) → 동지(65) → 각별한 인연(85)</p>
+      `,
+      foot:`<button class="btn ghost" data-ui="figures">목록으로</button><button class="btn ghost" data-ui="close">닫기</button>`
+    });
+    UI.current = {kind:'figure', id};
+  },
+
+  /* ---------- 국가 정세 ---------- */
+  openNation(){
+    const s = G.state;
+    const v = nationView();
+    const natRow = (label,val,cls)=>`
+      <div class="natrow"><span>${label}</span>
+        <div class="bar ${cls||''}"><i style="width:${val}%"></i></div><b>${val}</b></div>`;
+    const powers = v.powers.map(p=>`
+      <div class="natrow"><span>${UI.esc(p.name)}</span>
+        <div class="bar gold"><i style="width:${p.pct}%"></i></div><b>${p.pct}</b></div>`).join('');
+    const factions = v.factions.map(p=>`
+      <div class="natrow"><span>${UI.esc(p.name)}</span>
+        <div class="bar"><i style="width:${p.pct}%"></i></div><b>${p.pct}</b></div>`).join('');
+    const focuses = v.focuses.map(f=>`
+      <div class="focuscard ${f.done?'done':''}">
+        <div class="fch"><b>${UI.esc(f.name)}</b>${f.done?'<span class="pill">완료</span>':'<span class="pill">행동 2</span>'}</div>
+        <div class="fcd">${UI.esc(f.desc)}</div>
+        <div class="fcp">${UI.esc(f.perk)}</div>
+        ${f.done||v.focused?'':`<button class="btn small primary" data-focus="${f.id}">이 중점을 정한다</button>`}
+      </div>`).join('');
+    UI.open({
+      kicker:'정세 · 국가 판도', title:v.name,
+      sub:`${v.ruler} · ${s.year}년 · 국가 중점 ${v.focused?'완료':'미정'}`,
+      wide:true,
+      body:`
+        <div class="nat-cols">
+          <div>
+            <div class="section-head" style="margin-top:0"><h2>국력</h2><div class="rule"></div></div>
+            ${natRow('안정도',v.stability, v.stability<35?'bad':'good')}
+            ${natRow('국방',v.defense)}
+            ${natRow('산업',v.industry,'good')}
+            <div class="section-head"><h2>열강 영향력</h2><div class="rule"></div></div>
+            ${powers}
+          </div>
+          <div>
+            <div class="section-head" style="margin-top:0"><h2>세력 판도</h2><div class="rule"></div></div>
+            ${factions}
+            <p class="note mt12">안정도는 판정에, 국방은 전투에, 산업은 수입에 영향을 준다. 열강의 영향력이 높아지면 시대의 압박이 커진다.</p>
+          </div>
+        </div>
+        <div class="divider"></div>
+        <div class="section-head" style="margin-top:0"><h2>국가 중점</h2><span>시대마다 하나</span><div class="rule"></div></div>
+        <div class="focus-list">${focuses}</div>
+        <p class="note">중점은 한 시대에 하나만 고를 수 있다. 선택은 안정도·국방·산업과 열강의 판도, 그리고 당신의 능력치에 남는다.</p>
+      `,
+      foot:'<button class="btn ghost" data-ui="close">닫기</button>'
+    });
   },
 
   /* ---------- 지도 ---------- */
@@ -374,18 +571,21 @@ const UI = {
       const avail = cityAvailable(k);
       const here = s.city === k;
       const nm = c.names[s.era];
-      const cost = c.foreign ? 2.2 : 0.9;
+      const cost = c.foreign ? 1.8 : 0.7;
       return `<button class="citycard ${here?'here':''}" data-city="${k}" ${(here||!avail)?'disabled':''}>
         <div class="cn">${UI.esc(nm)}</div>
         <div class="cd">${UI.esc(c.desc[s.era]||'')}</div>
         ${here?'<div class="ct">지금 이곳</div>':(avail?`<div class="ct">이동 · 행동 1 · ${moneyText(cost)}</div>`:'<div class="lock">지금은 갈 수 없다</div>')}
       </button>`;
     }).join('');
+    const figsHere = figList().filter(f=>f.here);
     UI.open({
       kicker:'지도', title:'어디로 갈까',
       sub:`${ERA_MAP[s.era].name} · ${UI.season()} · 보유 ${moneyText(s.money)}`,
       body:`<div class="map">${list}</div>
-        <p class="note mt12">먼 곳으로 갈수록 노잣돈이 든다. 상해·만주는 개항 이후에만 갈 수 있다.</p>`,
+        <p class="note mt12">먼 곳으로 갈수록 노잣돈이 든다. 상해·만주는 개항 이후에만 갈 수 있다.</p>
+        <div class="section-head"><h2>이 도시의 인연</h2><div class="rule"></div></div>
+        ${figsHere.map(f=>`<div class="row"><div><div class="rn">${UI.esc(f.name)}</div><div class="rd">${UI.esc(f.title)} · ${f.tierName}</div></div><div class="rv">${f.here?'만날 수 있음':''}</div></div>`).join('') || '<div class="row dim"><div class="rd">이 도시에 있는 인연이 없다.</div></div>'}`,
       foot:'<button class="btn ghost" data-ui="close">닫기</button>'
     });
   },
@@ -402,8 +602,10 @@ const UI = {
       <div class="rv">${moneyText(a.rent)}/월</div></div>`).join('') : '<div class="row dim"><div class="rd">보유 자산 없음</div></div>';
     const contactList = s.contacts.length ? s.contacts.map(c=>`
       <div class="row"><div><div class="rn">${UI.esc(c.name)}</div><div class="rd">${UI.esc(c.role)}</div></div><div class="rv">호감 ${c.affection}</div></div>`).join('')
-      : '<div class="row dim"><div class="rd">아는 사람이 없다. 주막에서 인맥을 넓혀 보라.</div></div>';
-    const flagLabels = {independence:'독립운동', proJapan:'친일', business:'사업', official:'관료', military:'군인', politics:'정치', labor:'노동', reform:'개혁'};
+      : '<div class="row dim"><div class="rd">아는 사람이 없다. 교류에서 사람들을 만나 보라.</div></div>';
+    const figRows = figList().filter(f=>f.met).map(f=>`
+      <div class="row"><div><div class="rn">${UI.esc(f.name)}</div><div class="rd">${UI.esc(f.title)} · 호감 ${f.aff} · 신뢰 ${f.trust}</div></div><div class="rv">${f.tierName}</div></div>`).join('');
+    const flagLabels = {independence:'독립운동', proJapan:'친일', business:'사업', official:'관료', military:'군인', politics:'정치', labor:'노동', reform:'개혁', educated:'학식', innovation:'혁신'};
     const flags = Object.keys(s.flags).filter(k=>flagLabels[k] && s.flags[k]).map(k=>`<span class="flag ${k==='independence'?'ind':k==='proJapan'?'pro':''}">${flagLabels[k]} ${s.flags[k]}</span>`).join('');
     UI.open({
       kicker:`${s.generation}대 · ${ERA_MAP[s.era].name}`, title:UI.esc(pc.name),
@@ -426,7 +628,9 @@ const UI = {
         <div class="divider"></div>
         <div class="section-head" style="margin-top:0"><h2>자산</h2><span>주식 ${s.stocks>0?moneyText(s.stocks):'없음'}</span><div class="rule"></div></div>
         <div class="list">${assets}</div>
-        <div class="section-head"><h2>인연</h2><span>${s.contacts.length}명</span><div class="rule"></div></div>
+        <div class="section-head"><h2>인연</h2><span>${figList().filter(f=>f.met).length}명</span><div class="rule"></div></div>
+        <div class="list">${figRows || '<div class="row dim"><div class="rd">아직 인연이 없다. 교류에서 역사 인물을 만나 보라.</div></div>'}</div>
+        <div class="section-head"><h2>지인</h2><span>${s.contacts.length}명</span><div class="rule"></div></div>
         <div class="list">${contactList}</div>
       `,
       foot:'<button class="btn ghost" data-ui="close">닫기</button>'
@@ -441,7 +645,7 @@ const UI = {
       <div class="row"><div><div class="rn">${UI.esc(sp.name)} <span class="pill">${sp.className}</span></div>
       <div class="rd">${sp.marryAge!==undefined? (sp.marryAge + (s.year-sp.marryYear))+ '세' : sp.age+'세'} · ${sp.trait} · 혼수 ${moneyText(sp.dowry)}</div></div>
       <div class="rv">${sp.affection>=80?'금슬':''}</div></div>` :
-      `<div class="row dim"><div><div class="rn">배우자 없음</div><div class="rd">저택에서 혼인을 중매하거나, 주막에서 인연을 만날 수 있다.</div></div></div>`;
+      `<div class="row dim"><div><div class="rn">배우자 없음</div><div class="rd">교류에서 인연을 만나거나, 혼인을 중매할 수 있다.</div></div></div>`;
     const kids = s.family.children.length ? s.family.children.map(c=>{
       const st = childStats(c);
       return `<div class="row">
@@ -463,7 +667,7 @@ const UI = {
         <div class="section-head"><h2>자녀</h2><span>${s.family.children.length}명</span><div class="rule"></div></div>
         <div class="list">${kids}</div>
         ${courtship}
-        <p class="note mt12">자녀의 교육은 저택과 서당에서 높일 수 있다. 교육이 높을수록 계승 시 능력치가 좋다.</p>
+        <p class="note mt12">자녀의 교육은 가문 메뉴에서 높일 수 있다. 교육이 높을수록 계승 시 능력치가 좋다.</p>
       `,
       foot:`<button class="btn ghost" data-ui="close">닫기</button>${s.courtship&&s.courtship.affection>=55?'<button class="btn primary" data-ui="propose">청혼한다</button>':''}`
     });
@@ -478,7 +682,7 @@ const UI = {
         <div class="tt">${UI.esc(c.name)}</div>
         <div class="td">${UI.esc(c.summary||'')}${c.job?` · ${c.job}`:''}</div>
       </div>`).join('');
-    const keyHist = s.log.filter(l=>l.tone==='hist').slice(0,14).map(l=>`
+    const keyHist = s.log.filter(l=>l.tone==='hist').slice(0,16).map(l=>`
       <div class="row"><div><div class="rd">${l.d}</div><div class="rn" style="font-weight:400">${UI.esc(l.text)}</div></div></div>`).join('');
     UI.open({
       kicker:'연대기', title:'가문의 기록',
@@ -509,7 +713,7 @@ const UI = {
           <button class="act" data-ui="save"><div><div class="an">지금 저장한다</div><div class="ad">현재 상태를 저장한다.</div></div></button>
           <button class="act" data-ui="export"><div><div class="an">세이브 내보내기</div><div class="ad">JSON 파일로 내려받는다.</div></div></button>
           <button class="act" data-ui="import"><div><div class="an">세이브 불러오기</div><div class="ad">내보낸 파일을 불러온다.</div></div></button>
-          <button class="act" data-ui="help"><div><div class="an">도움말</div><div class="ad">능력치·판정·계승 규칙.</div></div></button>
+          <button class="act" data-ui="help"><div><div class="an">도움말</div><div class="ad">능력치·인연·국가 정세·계승 규칙.</div></div></button>
           <button class="act" data-ui="newgame"><div><div class="an" style="color:var(--bad)">새 가문 시작</div><div class="ad">현재 기록을 지우고 처음부터.</div></div></button>
         </div>
         <p class="note mt12">현재 ${s.generation}대 · ${s.year}년 · ${ERA_MAP[s.era].name}</p>
@@ -522,14 +726,15 @@ const UI = {
     UI.open({
       kicker:'도움말', title:'어떻게 사는가',
       body:`
-        <p class="ev-text"><em>한 달에 행동 3회.</em> 장소를 골라 행동하고, 오른쪽 아래 <em>다음 달</em>을 누르면 시간이 흐른다. <em>사건까지</em>를 누르면 다음 역사 사건까지 빨리 감는다.</p>
+        <p class="ev-text"><em>한 달에 행동 3회.</em> 다섯 개의 핵심 메뉴에서 행동을 고르고, 오른쪽 아래 <em>다음 달</em>을 누르면 시간이 흐른다. <em>사건까지</em>를 누르면 다음 역사 사건까지 빨리 감는다.</p>
         <div class="list">
-          <div class="row"><div><div class="rn">능력치 판정</div><div class="rd">능력치가 난이도보다 높을수록 성공 확률이 오른다. 실패는 부상·수배·손실로 돌아온다.</div></div></div>
+          <div class="row"><div><div class="rn">다섯 메뉴</div><div class="rd">생업(돈) · 수련(몸과 머리) · 교류(사람) · 정세(국가) · 가문(집안). 예전의 열네 장소는 이 다섯으로 묶였다.</div></div></div>
+          <div class="row"><div><div class="rn">인연</div><div class="rd">시대의 인물을 만나 대화·선물·공동행동으로 호감과 신뢰를 쌓는다. 지인·친한 사이·동지·각별한 인연에서 자금, 관직·사업 기회, 전용 사건, 엔딩 분기가 열린다.</div></div></div>
+          <div class="row"><div><div class="rn">국가 정세</div><div class="rd">안정도·국방·산업과 열강의 영향력, 세력 판도가 표시된다. 정세에서 국가 중점을 고르면 지표와 능력치가 바뀐다.</div></div></div>
+          <div class="row"><div><div class="rn">판정</div><div class="rd">능력치가 난이도보다 높을수록 성공 확률이 오른다. 실패는 부상·수배·손실로 돌아온다.</div></div></div>
           <div class="row"><div><div class="rn">생활비</div><div class="rd">매달 자금과 식량이 나간다. 식량이 없으면 건강이 떨어진다. 빚은 매달 이자가 붙는다.</div></div></div>
-          <div class="row"><div><div class="rn">역사</div><div class="rd">1866 병인양요부터 2026년까지 실제 사건이 흐른다. 선택에 따라 명예·부·수배·가문의 길이 갈린다.</div></div></div>
-          <div class="row"><div><div class="rn">혼인과 자녀</div><div class="rd">저택에서 중매, 주막에서 인연. 자녀 교육은 계승 능력치를 높인다.</div></div></div>
-          <div class="row"><div><div class="rn">죽음과 계승</div><div class="rd">건강 0, 노화, 전투로 죽는다. 자녀(8세 이상) 중 한 명을 골라 가문을 잇는다. 없으면 끝.</div></div></div>
-          <div class="row"><div><div class="rn">단축키</div><div class="rd">N 다음 달 · M 사건까지 · C 인물 · F 가족</div></div></div>
+          <div class="row"><div><div class="rn">죽음과 계승</div><div class="rd">건강 0, 노화, 전투로 죽는다. 자녀(6세 이상) 중 한 명을 골라 가문을 잇는다. 없으면 끝.</div></div></div>
+          <div class="row"><div><div class="rn">단축키</div><div class="rd">N 다음 달 · M 사건까지 · C 인물 · F 가족 · J 연대기</div></div></div>
         </div>`,
       foot:'<button class="btn primary" data-ui="close">알겠다</button>'
     });
@@ -538,17 +743,17 @@ const UI = {
   /* ---------- 사건 ---------- */
   openEvent(ev){
     UI.lastEvent = ev;
-    const risk = ev.choices.some(c=>c.hint && c.hint.indexOf('위험')>=0);
+    const isFig = !!ev.figId;
     const body = `
       <div class="event-art"><span class="glyph">${ev.glyph||'史'}</span><span class="yr">${ev.y}</span></div>
       <h4 class="ev-title">${UI.esc(ev.title)}</h4>
-      <p class="ev-text">${ev.text}</p>
+      <p class="ev-text">${UI.esc(ev.text)}</p>
       <div class="choices">
         ${ev.choices.map((c,i)=>`<button class="choice ${c.hint&&c.hint.indexOf('위험')>=0?'risk':''}" data-choice="${i}">
           <b>${UI.esc(c.label)}</b>${c.hint?`<small>${UI.esc(c.hint)}</small>`:''}
         </button>`).join('')}
       </div>`;
-    UI.open({kicker:`${ev.y}년 · 역사의 갈림길`, title:'선택', body, foot:null, noClose:true});
+    UI.open({kicker: ev.kicker || (isFig?'인연의 갈림길':`${ev.y}년 · 역사의 갈림길`), title:'선택', body, foot:null, noClose:true});
     Sound.play('event');
   },
 
@@ -557,7 +762,7 @@ const UI = {
     const outcome = choice.outcome || '';
     const body = `
       <div class="event-art"><span class="glyph">${ev.glyph||'史'}</span><span class="yr">${ev.y}</span></div>
-      <p class="ev-text">${outcome || '선택이 기록되었다.'}</p>
+      <p class="ev-text">${UI.esc(outcome || '선택이 기록되었다.')}</p>
       ${parts.length?`<div class="list">${parts.map(p=>`<div class="row"><div class="rd">${UI.esc(p)}</div></div>`).join('')}</div>`:''}
       ${res.battle?`<p class="note warn">곧 전투가 시작된다.</p>`:''}
       ${res.died?`<p class="note warn">몸이 버티지 못했다.</p>`:''}
@@ -576,7 +781,7 @@ const UI = {
         <span class="tag">${e.from}—${e.to}</span>
         <span class="tag">${e.tagline}</span>
       </div>
-      <p class="note mt12">화폐 단위는 ${e.moneyLabel}. 생활비와 물가는 시대에 맞게 바뀐다.</p>`;
+      <p class="note mt12">화폐 단위는 ${e.moneyLabel}. 생활비와 물가는 시대에 맞게 바뀐다. 국가 정세와 인연도 새 시대에 맞춰 다시 태어난다.</p>`;
     UI.open({kicker:'시대가 바뀐다', title:e.name, body, foot:`<button class="btn primary" data-ui="close">계속</button>`, noClose:true});
     Sound.play('era');
   },
@@ -675,10 +880,11 @@ const UI = {
       ${heirs.length ? `
         <div class="section-head" style="margin-top:0"><h2>가문을 이을 사람</h2><div class="rule"></div></div>
         ${heirHtml}
-        <p class="note">한 명을 고르면 그 사람으로 계속 플레이한다. 자산은 70%만 남고, 명성과 명예는 일부 계승된다.</p>
-        ${heirs.every(c=>childAge(c)>=40) ? '<p class="note warn">모든 후계자가 40세를 넘었다. 아이를 얻기 어려우니 저택에서 양자를 들여야 할지도 모른다.</p>' : ''}
+        <p class="note">한 명을 고르면 그 사람으로 계속 플레이한다. 자산은 80%가 남고, 명성과 명예는 일부 계승된다.</p>
+        ${heirs.every(c=>childAge(c)>=40) ? '<p class="note warn">모든 후계자가 40세를 넘었다. 아이를 얻기 어려우니 가문에서 양자를 들여야 할지도 모른다.</p>' : ''}
       ` : `
-        <p class="note warn">후계자가 없다. 이 가문의 기록은 여기서 끝난다.</p>
+        <p class="note warn">후계자가 없다. 그래도 가문을 잇고 싶다면, 대를 이을 아이를 들일 수 있다.</p>
+        ${s.money>=4?'<button class="act" data-ui="adopt-heir"><div><div class="an">양자를 들여 가문을 잇는다</div><div class="ad">혼례·수고비 4개월치. 8~16세의 아이가 후계자가 된다.</div></div><div class="ac">'+moneyText(4)+'</div></button>':'<p class="note">양자를 들일 자금이 없다.</p>'}
       `}
     `;
     UI.open({
@@ -695,7 +901,6 @@ const UI = {
     if(!end){
       if(!s) return;
       if(s.pendingDeath && !primeHeir().length) end = {title:'가문의 단절', text:'후계자 없이 이름이 끊겼다. 족보의 마지막 줄은 비어 있다.'};
-      else if(s.ending==='bankrupt') end = computeEnding();
       else end = computeEnding();
     }
     const totalWealth = s ? moneyText(s.money + s.stocks + s.assets.reduce((a,x)=>a+x.value,0)) : '—';
@@ -710,6 +915,7 @@ const UI = {
       body:`
         <div class="end-title">${end.title}</div>
         <p class="end-quote">${end.text}</p>
+        ${end.figure?`<p class="note">가장 깊었던 인연: ${UI.esc(end.figure)}</p>`:''}
         <div class="kv">
           <div class="k"><i>세대</i><b>${s?s.generation:'—'}대</b></div>
           <div class="k"><i>가문 자산</i><b>${totalWealth}</b></div>

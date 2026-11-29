@@ -1,5 +1,5 @@
 /* ==========================================================================
-   engine.js — 게임 상태 · 경제 · 행동 · 사건 · 전투 · 가족 · 계승
+   engine.js — 상태 · 경제 · 행동 · 인물 관계 · 국가 정세 · 사건 · 전투 · 계승
    ========================================================================== */
 
 const STAT_LABELS = {int:'지략', mar:'무예', trd:'상술', net:'인맥', vit:'체력'};
@@ -65,16 +65,8 @@ function moneyCompact(units){
   if(a >= 10000) return sign + Math.round(a/10000) + '만';
   return sign + fmtNum(Math.round(a)) + (era().moneyLabel==='냥'?'냥':'원');
 }
-function moneyShort(units){
-  const v = px(units);
-  if(Math.abs(v) >= 10000) return moneyText(units);
-  return moneyText(units);
-}
+function moneyShort(units){ return moneyText(units); }
 function dateText(){ return `${G.state.year}년 ${G.state.month}월`; }
-function eraDesc(){
-  const e = era();
-  return e.desc;
-}
 function childAge(c){ return G.state.year - c.birthYear; }
 function household(){
   const s = G.state;
@@ -97,7 +89,7 @@ function newGame(cfg){
     const m = TRAIT_MODS[t]; if(m) Object.keys(m).forEach(k=>{ if(stats[k]!==undefined) stats[k]=clamp(stats[k]+m[k],1,100); });
   });
   const state = {
-    v:1,
+    v:2,
     year:1864, month:3, turn:0, era:'joseon',
     generation:1,
     pc:{
@@ -106,7 +98,7 @@ function newGame(cfg){
       name:(cfg.surname||'이') + (cfg.given||'무명'),
       gender:cfg.gender || 'm',
       birthYear, age:cfg.age || 22,
-      stats, health:82 + ri(-4,6),
+      stats, health:88 + ri(-4,8),
       fame:origin.fame, honor:origin.honor,
       job:null, traits:traitList
     },
@@ -126,13 +118,15 @@ function newGame(cfg){
     ended:false,
     ending:null,
     startedAt:Date.now(),
-    statsLife:{battlesWon:0, battlesLost:0, children:0, events:0, peakWealth:origin.money}
+    figs:{},
+    nation:{d:{stability:0,defense:0,industry:0}, powers:{}, factions:{}, focuses:{}},
+    statsLife:{battlesWon:0, battlesLost:0, children:0, events:0, figures:0, peakWealth:origin.money}
   };
   state.chronicle.push({gen:1, name:state.pc.name, birthYear, deathYear:null, origin:origin.name, summary:'조선 후기, '+origin.tag+'으로 태어나다.'});
   G.state = state;
   G.battle = null; G.pendingEvent = null; G.pendingDeath = null; G.pendingBattle = null; G.eraNotice = null;
   logMsg(`1864년 봄, ${state.pc.name}. ${origin.tag}의 삶이 시작된다.`, 'hist');
-  logMsg('행동력 3으로 한 달을 보낸다. 장소를 골라 움직이고, 달을 넘기면 세상이 흐른다.', '');
+  logMsg(`행동력 ${state.ap}. 다섯 개의 핵심 메뉴에서 고르고, 달을 넘기면 세상이 흐른다.`, '');
   saveGame(true);
   return state;
 }
@@ -141,7 +135,258 @@ function newGame(cfg){
 function logMsg(text, tone){
   const s = G.state; if(!s) return;
   s.log.unshift({d:`${s.year}.${String(s.month).padStart(2,'0')}`, text, tone:tone||''});
-  if(s.log.length > 60) s.log.length = 60;
+  if(s.log.length > 80) s.log.length = 80;
+}
+
+/* ---------------- 국가 정세 ---------------- */
+function nationPreset(){
+  return NATIONS[G.state.era] || NATIONS.joseon;
+}
+function nationView(){
+  const s = G.state, p = nationPreset(), e = era();
+  const years = Math.max(0, s.year - e.from);
+  const d = s.nation && s.nation.d ? s.nation.d : {stability:0,defense:0,industry:0};
+  const drift = p.drift || {};
+  const val = (base, key, delta) => clamp(Math.round(base + (delta||0) + (drift[key]||0)*years), 4, 100);
+  const stability = val(p.base.stability, 'stability', d.stability);
+  const defense = val(p.base.defense, 'defense', d.defense);
+  const industry = val(p.base.industry, 'industry', d.industry);
+  const powers = Object.keys(p.powers).map(k=>{
+    const extra = (s.nation.powers && s.nation.powers[k]) || 0;
+    const dp = (drift.powers && drift.powers[k]) || 0;
+    return {name:k, pct:clamp(Math.round(p.powers[k] + extra + dp*years), 0, 95)};
+  });
+  const factions = (p.factions||[]).map(([k,v])=>{
+    const extra = (s.nation.factions && s.nation.factions[k]) || 0;
+    return {name:k, pct:clamp(Math.round(v + extra), 0, 100)};
+  });
+  const focused = (s.nation.focuses && s.nation.focuses[s.era]) || null;
+  return {
+    name:p.name, ruler:p.ruler, flag:p.flag,
+    stability, defense, industry,
+    powers, factions, focused,
+    focuses: p.focuses.map(f=>Object.assign({}, f, {done: focused===f.id})),
+    canFocus: !focused
+  };
+}
+function applyNation(eff){
+  if(!eff) return [];
+  const s = G.state; const out = [];
+  if(!s.nation) s.nation = {d:{stability:0,defense:0,industry:0}, powers:{}, factions:{}, focuses:{}};
+  if(eff.nation){
+    ['stability','defense','industry'].forEach(k=>{
+      if(eff.nation[k]){ s.nation.d[k] = (s.nation.d[k]||0) + eff.nation[k]; out.push(`${k==='stability'?'안정도':k==='defense'?'국방':'산업'} ${eff.nation[k]>0?'+':''}${eff.nation[k]}`); }
+    });
+  }
+  if(eff.powers){
+    Object.keys(eff.powers).forEach(k=>{ s.nation.powers[k] = (s.nation.powers[k]||0) + eff.powers[k]; });
+  }
+  if(eff.faction){
+    Object.keys(eff.faction).forEach(k=>{ s.nation.factions[k] = (s.nation.factions[k]||0) + eff.faction[k]; });
+  }
+  return out;
+}
+function chooseFocus(fid){
+  const s = G.state;
+  const v = nationView();
+  const f = v.focuses.find(x=>x.id===fid);
+  if(!f) return {ok:false, msg:'그런 중점이 없다.'};
+  if(v.focused) return {ok:false, msg:'이 시대의 중점은 이미 정했다.'};
+  if(s.ap < 2) return {ok:false, msg:'중점을 정하려면 행동력 2가 필요하다.'};
+  s.ap -= 2;
+  s.nation.focuses[s.era] = fid;
+  const parts = applyNation(f.effects || {});
+  if(f.effects && f.effects.pc){
+    const p = f.effects.pc;
+    const e = {};
+    if(p.fame) e.fame = p.fame;
+    if(p.honor) e.honor = p.honor;
+    if(p.money) e.money = p.money;
+    if(p.int) e.stat = Object.assign(e.stat||{}, {int:p.int});
+    if(p.mar) e.stat = Object.assign(e.stat||{}, {mar:p.mar});
+    if(p.trd) e.stat = Object.assign(e.stat||{}, {trd:p.trd});
+    if(p.net) e.stat = Object.assign(e.stat||{}, {net:p.net});
+    parts.push(...applyEffects(e));
+  }
+  if(f.effects && f.effects.flag){ s.flags[f.effects.flag] = (s.flags[f.effects.flag]||0)+1; }
+  if(f.effects && f.effects.rel) applyEffects({rel:f.effects.rel});
+  if(f.effects && f.effects.stocks) applyEffects({stocks:f.effects.stocks});
+  if(f.effects && f.effects.asset) applyEffects({asset:f.effects.asset});
+  logMsg(`국가 중점 «${f.name}»을 정했다. ${f.perk||''}`, 'hist');
+  saveGame(true);
+  return {ok:true, text:f.name, parts, perk:f.perk};
+}
+
+/* ---------------- 역사 인물 ---------------- */
+function figState(id){
+  const s = G.state;
+  if(!s.figs) s.figs = {};
+  if(!s.figs[id]) s.figs[id] = {met:false, aff:0, trust:0, count:0, lastYear:0, supportYear:-99, oppYear:-99, eventDone:false};
+  return s.figs[id];
+}
+function bondScore(fs){ return fs.met ? fs.aff*0.55 + fs.trust*0.45 : 0; }
+function bondTier(fs){
+  if(!fs || !fs.met) return 0;
+  const sc = bondScore(fs);
+  let t = 1;
+  for(let i=1;i<BOND_TIERS.length;i++){ if(sc >= BOND_TIERS[i].min) t = i; }
+  return t;
+}
+function bondName(fs){ return BOND_TIERS[bondTier(fs)].name; }
+function figInEra(f){
+  const s = G.state;
+  return f.eras.includes(s.era) && s.year >= f.y[0] && s.year <= f.y[1];
+}
+function figList(){
+  const s = G.state;
+  return FIGURES.filter(figInEra).map(f=>{
+    const fs = figState(f.id);
+    return {
+      id:f.id, name:f.name, title:f.title, glyph:f.glyph, field:f.field,
+      here:f.cities.includes(s.city), city:f.cities[0], cities:f.cities,
+      met:fs.met, aff:Math.round(fs.aff), trust:Math.round(fs.trust),
+      score:Math.round(bondScore(fs)), tier:bondTier(fs), tierName:bondName(fs),
+      intro:f.intro, like:f.like, perk:f.perk,
+      canSupport: bondTier(fs)>=3 && (s.year - fs.supportYear) >= 3,
+      canOpp: bondTier(fs)>=4 && !fs.oppYear || (bondTier(fs)>=4 && (s.year - fs.oppYear) >= 6),
+      canEvent: bondTier(fs)>=3 && !fs.eventDone,
+      supportText:f.support.text, oppText:f.opportunity.text
+    };
+  }).sort((a,b)=> b.score - a.score || (a.met===b.met?0:(a.met?-1:1)));
+}
+function figureHere(id){
+  const s = G.state; const f = FIG_MAP[id];
+  if(!f) return {ok:false, msg:'그런 사람이 없다.'};
+  if(!figInEra(f)) return {ok:false, msg:`지금은 ${f.name}을(를) 만날 수 없다.`};
+  if(!f.cities.includes(s.city)) return {ok:false, msg:`${f.name}은(는) 지금 ${cityName(f.cities[0])}에 있다.`};
+  return {ok:true, f};
+}
+function figTierCheck(fs, f, gain){
+  const before = bondTier(fs);
+  const after = bondTier(fs);
+  if(after > before){
+    logMsg(`— ${f.name}과(와) ${BOND_TIERS[after].name}이 되었다. — ${f.bond[after-2] || ''}`, 'gold');
+  }
+}
+function figAct(id, kind){
+  const s = G.state;
+  const r = figureHere(id);
+  if(!r.ok) return {ok:false, msg:r.msg};
+  const f = r.f, fs = figState(id);
+  const before = bondTier(fs);
+
+  if(kind==='meet' || (kind==='talk' && !fs.met)){
+    if(s.ap < 1) return {ok:false, msg:'행동력이 없다.'};
+    s.ap--;
+    fs.met = true; fs.count++;
+    fs.aff = clamp(fs.aff + ri(10,18), 0, 100);
+    fs.trust = clamp(fs.trust + ri(4,9), 0, 100);
+    fs.lastYear = s.year;
+    s.statsLife.figures++;
+    const line = f.lines[0];
+    logMsg(`${f.name}을(를) 만났다. “${line}”`, 'hist');
+    const parts = [`호감 ${Math.round(fs.aff)} · 신뢰 ${Math.round(fs.trust)}`];
+    return {ok:true, text:`${f.name} — ${f.title}`, parts, tone:'hist', tierUp:bondTier(fs)>before};
+  }
+  if(kind==='talk'){
+    if(s.ap < 1) return {ok:false, msg:'행동력이 없다.'};
+    s.ap--;
+    const bonus = Math.round((s.pc.stats.int - 20)/12) + (s.pc.fame > 40 ? 1 : 0);
+    const ga = ri(4,8) + Math.max(0,bonus), gt = ri(1,4);
+    fs.aff = clamp(fs.aff + ga, 0, 100);
+    fs.trust = clamp(fs.trust + gt, 0, 100);
+    fs.count++; fs.lastYear = s.year;
+    const line = f.lines[fs.count % f.lines.length];
+    logMsg(`${f.name}과(와) 이야기를 나눴다. “${line}”`, '');
+    const parts = [`호감 +${ga}`, `신뢰 +${gt}`];
+    const tierNow = bondTier(fs);
+    if(tierNow > before) logMsg(`— ${f.name}과(와) ${BOND_TIERS[tierNow].name}이 되었다. ${f.bond[Math.min(tierNow-2,3)]||''}`, 'gold');
+    return {ok:true, text:'대화', parts, tierUp:tierNow>before};
+  }
+  if(kind==='gift'){
+    const cost = 0.6;
+    if(s.money < cost) return {ok:false, msg:'선물할 돈이 모자란다.'};
+    s.money -= cost;
+    fs.aff = clamp(fs.aff + ri(10,16), 0, 100);
+    fs.trust = clamp(fs.trust + ri(2,5), 0, 100);
+    fs.lastYear = s.year;
+    logMsg(`${f.name}에게 선물을 드렸다. ${f.giftLine}`, 'good');
+    const tierNow = bondTier(fs);
+    if(tierNow > before) logMsg(`— ${f.name}과(와) ${BOND_TIERS[tierNow].name}이 되었다. ${f.bond[Math.min(tierNow-2,3)]||''}`, 'gold');
+    return {ok:true, text:'선물', parts:[`자금 -${moneyText(cost)}`, `호감 ${Math.round(fs.aff)}`], tone:'good', tierUp:tierNow>before};
+  }
+  if(kind==='joint'){
+    if(!fs.met) return {ok:false, msg:'먼저 만나야 한다.'};
+    if(s.ap < 1) return {ok:false, msg:'행동력이 없다.'};
+    s.ap--;
+    const jt = ri(10,16), ja = ri(3,7);
+    fs.trust = clamp(fs.trust + jt, 0, 100);
+    fs.aff = clamp(fs.aff + ja, 0, 100);
+    fs.lastYear = s.year;
+    let parts = [`신뢰 +${jt}`];
+    const field = f.field;
+    const fieldFx = {
+      '사업':{check:{stat:'trd',diff:30},success:{money:rf(2.2,4.8)},fail:{money:-1.4,health:-2},successText:'함께 값을 맞춰 이익을 냈다.',failText:'셈이 틀어져 손해를 봤다.'},
+      '정치':{check:{stat:'net',diff:30},success:{fame:3,rel:{court:3},money:1},fail:{wanted:6,honor:-1},successText:'사람들 앞에서 이름을 얻었다.',failText:'자리가 어긋나 쓴소리를 들었다.'},
+      '독립':{honor:5,wanted:6,flags:{independence:1},risk:{p:.22,health:-14,text:'일이 탄로나 쫓겼다. 겨우 몸을 숨겼다.'}},
+      '민중':{honor:4,rel:{people:5},wanted:4,risk:{p:.15,health:-10,text:'진압에 휘말려 다쳤다.'}},
+      '노동':{honor:4,rel:{people:5},wanted:4,risk:{p:.15,health:-10,text:'진압에 휘말려 다쳤다.'}},
+      '종교':{honor:3,health:3,rel:{people:4}},
+      '언론':{fame:4,honor:2,risk:{p:.15,wanted:6,text:'글이 문제가 되어 조사를 받았다.'}},
+      '문화':{fame:4,honor:2,risk:{p:.15,wanted:6,text:'글이 문제가 되어 조사를 받았다.'}},
+    };
+    const ep = applyEffects(fieldFx[field] || {fame:2, money:1});
+    parts = parts.concat(ep);
+    logMsg(`${f.name}과(와) 함께 움직였다. ${f.jointLine}`, 'hist');
+    const tierNow = bondTier(fs);
+    if(tierNow > before) logMsg(`— ${f.name}과(와) ${BOND_TIERS[tierNow].name}이 되었다. ${f.bond[Math.min(tierNow-2,3)]||''}`, 'gold');
+    return {ok:true, text:'공동 행동', parts, tone:'hist', tierUp:tierNow>before};
+  }
+  if(kind==='support'){
+    const tier = bondTier(fs);
+    if(tier < 3) return {ok:false, msg:'아직 부탁하기에는 인연이 얕다. (친한 사이 이상)'};
+    if((s.year - fs.supportYear) < 3) return {ok:false, msg:'최근에 도움을 받았다. 몇 해 뒤에 다시 청하자.'};
+    const mult = 1 + (tier-3)*0.5;
+    const amount = Math.round(f.support.amount * mult * 10)/10;
+    fs.supportYear = s.year;
+    applyEffects({money:amount});
+    logMsg(`${f.name}에게 도움을 청했다. ${f.support.text}`, 'good');
+    return {ok:true, text:'후원', parts:[`자금 +${moneyText(amount)}`], tone:'good'};
+  }
+  if(kind==='opportunity'){
+    const tier = bondTier(fs);
+    if(tier < 4) return {ok:false, msg:'기회를 청하려면 동지 이상의 인연이 필요하다.'};
+    if(fs.oppYear > -99 && (s.year - fs.oppYear) < 6) return {ok:false, msg:'이미 그 사람의 기회를 받았다.'};
+    fs.oppYear = s.year;
+    const o = f.opportunity;
+    let parts = [];
+    if(o.kind==='job'){
+      const jobs = JOBS.filter(j=>j.era.includes(s.era));
+      jobs.sort((a,b)=>b.pay-a.pay);
+      const job = jobs.find(j=> (s.pc.stats[j.stat]||0) >= j.req-10) || jobs[0];
+      if(job){ setJob(job); parts.push(`«${job.name}»`); }
+    } else if(o.kind==='people'){
+      applyEffects({rel:{people:12}, fame:3}); parts.push('민중 +12', '명성 +3');
+    } else if(o.kind==='asset'){
+      const a = {type:'land', name:o.name||'받은 땅', value:10, rent:.25};
+      applyEffects({asset:a}); parts.push('자산 획득');
+    } else if(o.kind==='flag'){
+      applyEffects({honor:4, wanted:6}); s.flags.independence = (s.flags.independence||0)+2; parts.push('명예 +4', '수배 +6');
+    } else {
+      applyEffects({fame:8}); parts.push('명성 +8');
+    }
+    logMsg(`${f.name}의 소개로 기회를 얻었다. ${o.text}`, 'gold');
+    return {ok:true, text:'기회', parts, tone:'gold'};
+  }
+  if(kind==='event'){
+    const tier = bondTier(fs);
+    if(tier < 3) return {ok:false, msg:'친한 사이가 되어야 그 사람의 이야기가 열린다.'};
+    if(fs.eventDone) return {ok:false, msg:'이미 지나간 이야기다.'};
+    const ev = Object.assign({}, f.event, {id:'fig_'+f.id, y:s.year, m:s.month, era:s.era, figId:f.id, kicker:f.name+' · 인연의 갈림길'});
+    G.pendingEvent = ev;
+    return {ok:true, text:'인연의 사건', event:ev};
+  }
+  return {ok:false, msg:'알 수 없는 행동이다.'};
 }
 
 /* ---------------- 효과 적용 ---------------- */
@@ -153,7 +398,7 @@ function applyEffects(e, depth){
 
   if(e.money){
     s.money = Math.max(0, s.money + e.money);
-    if(e.money < 0 && s.money <= 0) s.debt += Math.abs(e.money)*0.5;
+    if(e.money < 0 && s.money <= 0) s.debt += Math.abs(e.money)*0.4;
     parts.push(`자금 ${e.money>0?'+':''}${moneyText(e.money)}`);
   }
   if(e.debt){ s.debt = Math.max(0, s.debt + e.debt); parts.push(`빚 ${e.debt>0?'+':''}${moneyText(e.debt)}`); }
@@ -174,6 +419,8 @@ function applyEffects(e, depth){
       if(s.rel[k] === undefined) s.rel[k] = 0;
       s.rel[k] = clamp(s.rel[k] + e.rel[k], -100, 100);
     });
+    const named = Object.keys(e.rel).filter(k=>REL_LABELS[k]).map(k=>`${REL_LABELS[k]} ${e.rel[k]>0?'+':''}${e.rel[k]}`);
+    if(named.length) parts.push(...named);
   }
   if(e.flags){
     Object.keys(e.flags).forEach(k=>{ s.flags[k] = (s.flags[k]||0) + e.flags[k]; });
@@ -183,6 +430,10 @@ function applyEffects(e, depth){
   if(e.childEdu){ const c = pickChild(); if(c){ c.edu = (c.edu||0) + e.childEdu; parts.push(`${c.name}의 교육 +${e.childEdu}`); } }
   if(e.childHealth){ const c = pickChild(); if(c){ c.health = clamp((c.health||100) + e.childHealth, 0, 100); if(c.health<=0) c.alive=false; } }
   if(e.unlock){ s.unlocked[e.unlock] = true; parts.push('새로운 길이 열렸다'); }
+  if(e.nation || e.powers || e.faction){ parts.push(...applyNation(e)); }
+  if(e.fig && e.fig.id === undefined && depth >= 0){
+    // fig 효과는 resolveChoice에서 대상 인물을 붙여 준다.
+  }
 
   if(e.check && !depth){
     const ok = rollStat(e.check.stat, e.check.diff);
@@ -204,17 +455,20 @@ function applyEffects(e, depth){
 }
 
 function rollStat(statKey, diff){
-  const v = G.state.pc.stats[statKey] || 0;
-  let bonus = 0;
-  if(statKey === 'trd' && G.state.flags.marketTip) bonus += 6;
-  if(statKey === 'int' && G.state.flags.educated) bonus += 4;
-  if(statKey === 'mar' && G.state.flags.weapon) bonus += 6;
   const s = G.state;
+  const v = s.pc.stats[statKey] || 0;
+  let bonus = 0;
+  if(statKey === 'trd' && s.flags.marketTip) bonus += 6;
+  if(statKey === 'int' && s.flags.educated) bonus += 4;
+  if(statKey === 'mar' && s.flags.weapon) bonus += 6;
   if(statKey==='net') bonus += (s.rel.people||0)/8 + s.contacts.length*0.6;
   if(statKey==='trd') bonus += (s.rel.merchant||0)/10;
   if(statKey==='int') bonus += (s.rel.court||0)/12;
   if(statKey==='mar') bonus += (s.rel.military||0)/10;
-  const p = clamp(0.5 + (v + bonus - diff)/42, 0.06, 0.94);
+  // 국가 안정도 보정: 안정도 50 기준 ±3 정도
+  const nat = nationView();
+  const natMod = (nat.stability - 50)/16;
+  const p = clamp(0.62 + (v + bonus - diff + natMod)/34, 0.15, 0.95);
   return chance(p);
 }
 
@@ -256,7 +510,7 @@ function travelTo(key){
   if(s.city === key) return {ok:false, msg:'이미 이곳에 있다.'};
   if(s.ap < 1) return {ok:false, msg:'행동력이 없다.'};
   const c = CITIES[key];
-  const cost = c.foreign ? 2.2 : 0.9;
+  const cost = c.foreign ? 1.8 : 0.7;
   if(s.money < cost) return {ok:false, msg:'노잣돈이 모자란다.'};
   s.ap--; s.money -= cost;
   const from = s.city;
@@ -275,10 +529,10 @@ function setJob(job){
 function jobsAt(place){
   return JOBS.filter(j=>j.era.includes(G.state.era) && j.place === place);
 }
-function tryJob(place){
+function tryBestJob(){
   const s = G.state;
-  const cands = jobsAt(place);
-  if(!cands.length) return {text:'이 시대, 이곳에는 맞는 일자리가 없다.', tone:'bad'};
+  const cands = JOBS.filter(j=>j.era.includes(s.era)).slice();
+  if(!cands.length) return {text:'이 시대에는 맞는 일자리가 없다.', tone:'bad'};
   cands.sort((a,b)=>{
     const qa = (s.pc.stats[a.stat]||0) >= a.req ? 1:0;
     const qb = (s.pc.stats[b.stat]||0) >= b.req ? 1:0;
@@ -287,9 +541,10 @@ function tryJob(place){
   });
   const job = cands[0];
   const val = s.pc.stats[job.stat] || 0;
+  const figBonus = Math.round((bondTier(figState('heungseon')) + bondTier(figState('parkchunghee')) + bondTier(figState('rheesyngman')) + bondTier(figState('kimdaejung')))/4);
   const p = val >= job.req
-    ? clamp(0.62 + (val - job.req)*0.025, 0.5, 0.95)
-    : clamp(0.32 - (job.req - val)*0.035, 0.06, 0.4);
+    ? clamp(0.72 + (val - job.req)*0.02 + figBonus*0.03, 0.5, 0.96)
+    : clamp(0.4 - (job.req - val)*0.03, 0.12, 0.5);
   if(chance(p)){
     setJob(job);
     return {text:`${job.name} 자리를 얻었다. ${job.desc}`, tone:'good'};
@@ -297,119 +552,104 @@ function tryJob(place){
   return {text:`${job.name} 자리에 지원했으나 떨어졌다. (${STAT_LABELS[job.stat]} ${job.req} 요구)`, tone:'bad'};
 }
 
-/* ---------------- 행동 ---------------- */
-function actionsFor(type){
+/* ---------------- 핵심 메뉴(허브) 행동 ---------------- */
+function eraAssetName(){
+  const e = G.state.era;
+  const names = {
+    joseon:['장시의 가게','논과 밭','말린 곡식 창고'],
+    gae:['개항장의 상회','인삼 밭','증기선 지분'],
+    empire:['역전의 상회','경성 외곽의 땅','광산 지분'],
+    colonial:['공장 지분','경성의 가게','인삼 농장'],
+    liberation:['부산의 창고','판잣집','미군 물자 상회'],
+    industrial:['봉제공장','공단의 땅','건설 현장 지분'],
+    modern:['아파트','증권 지분','상가 건물'],
+    ai:['데이터센터 지분','온라인 상회','오피스 빌딩']
+  };
+  return pick(names[e] || names.modern);
+}
+function makeShopAsset(){
+  const name = eraAssetName();
+  const type = /땅|밭|아파트|대지/.test(name)?'land':/공장|데이터|지분/.test(name)?'factory':'shop';
+  const value = ri(7,12);
+  return {type, name, value, rent: type==='land'?0.16:type==='factory'?0.4:0.3};
+}
+
+function hubActions(hub){
   const s = G.state;
   const acts = [];
   const add = (id, name, desc, cost, run, opts)=>{
     acts.push(Object.assign({id, name, desc, cost:cost||0, run, ap:1}, opts||{}));
   };
-  const town = era().id;
+  const town = s.era;
 
-  if(type==='gov'){
-    add('job','관직·일자리 지원','공무원, 관리, 군인 자리를 알아본다', 0, ()=>{
-      return tryJob('gov');
-    });
-    add('bribe','청탁과 뇌물','관리에게 돈을 건네 일을 처리한다', 1.6, ()=>{
-      const e = {check:{stat:'net', diff:26, success:{rel:{court:6}, wanted:3, fame:1}, fail:{wanted:10, honor:-2}, successText:'인사가 웃으며 서류를 넘겨받았다.', failText:'돈만 받고 모른 척했다.'}};
-      return finish('관청의 뒷문을 두드렸다.', applyEffects(e), '');
-    });
-    add('permit','허가와 인허','사업 허가, 토지 문서를 정리한다', 1.2, ()=>{
-      const e = {check:{stat:'net', diff:24, success:{fame:2, rel:{court:3}, honor:1}, fail:{money:-0.6, wanted:3}, successText:'문서에 관인(官印)이 찍혔다.', failText:'서류가 반려되었다.'}};
-      return finish('관청 창구에 서류를 냈다.', applyEffects(e), '');
-    });
-    add('clear','수배를 푼다','돈과 인맥으로 신원을 세탁한다', 2.6, ()=>{
-      if(s.wanted <= 0) return {text:'수배된 일이 없다.', tone:''};
-      const e = {check:{stat:'net', diff:30, success:{wanted:-24}, fail:{wanted:8}, successText:'명단에서 이름이 빠졌다.', failText:'순사가 오히려 의심했다.'}};
-      return finish('관리의 손을 잡았다.', applyEffects(e), '');
-    });
-    add('petition','민원을 넣는다','억울한 일을 호소한다', 0.4, ()=>{
-      const e = {check:{stat:'int', diff:22, success:{wanted:-8, honor:1}, fail:{wanted:3}, successText:'민원이 받아들여졌다.', failText:'서류가 되돌아왔다.'}};
-      return finish('민원 서류를 작성했다.', applyEffects(e), '');
-    });
-    if(['empire','liberation','industrial','modern'].includes(town)){
-      add('enlist','군에 지원한다','전장으로 나간다 (전투)', 0, ()=>{
-        G.pendingBattle = (town==='liberation'&&s.year>=1950)? 'war50' : 'uibyeong';
-        return {text:'제복을 받아 들었다. 훈련이 시작된다.', tone:'hist'};
-      });
-    }
-  }
-
-  if(type==='market'){
-    add('buy','곡식·식량을 산다','3가마를 산다', 1.6, ()=>{
-      s.food += 3;
-      logMsg('식량 3가마를 샀다.', '');
-      return {text:'쌀가마 세 개를 지고 돌아왔다.', tone:''};
-    });
-    add('sell','곡식을 판다','남는 식량을 판다', 0, ()=>{
-      if(s.food < 2) return {text:'팔 곡식이 없다.', tone:'bad'};
-      s.food -= 2; s.money += 0.9;
-      logMsg(`곡식 2가마를 팔아 ${moneyText(0.9)}을 받았다.`, 'good');
-      return {text:'장바닥의 값은 늘 오르내린다.', tone:''};
-    });
-    add('trade','장사를 한다','값을 읽고 사고판다', 0.5, ()=>{
-      const e = {check:{stat:'trd', diff:24, success:{money:rf(1.4,3.4), fame:1}, fail:{money:-0.7, health:-2}, successText:'값싼 물건을 제때 사서 비싸게 넘겼다.', failText:'값이 내려 손해를 봤다.'}};
+  if(hub==='work'){
+    add('job','일자리를 구한다','이 시대의 일자리에 지원한다 (무료)', 0, ()=>tryBestJob());
+    add('trade','장사를 한다','값을 읽고 사고판다', 0.4, ()=>{
+      const e = {check:{stat:'trd', diff:26, success:{money:rf(1.8,3.8), fame:1}, fail:{money:-0.6, health:-1},
+        successText:'값싼 물건을 제때 사서 비싸게 넘겼다.', failText:'값이 내려 손해를 봤다.'}};
       const p = applyEffects(e);
       if(s.flags.marketTip){ s.flags.marketTip = 0; logMsg('시세 정보가 도움이 되었다.', 'gold'); }
       return finish('장시를 한 바퀴 돌았다.', p, '');
     });
-    add('gift','선물을 산다','인연에게 건넬 물건', 1.2, ()=>{
-      s.flags.gift = (s.flags.gift||0)+1;
-      logMsg('선물을 장만했다. (인연을 만날 때 쓸 수 있다)', 'gold');
-      return {text:'비단 손수건과 과일, 값은 나갔지만 쓸 데가 있다.', tone:''};
+    add('labor','몸으로 일한다','품을 팔아 현금을 만든다', 0, ()=>{
+      const e = {check:{stat:'vit', diff:19, success:{money:1.0, health:-4}, fail:{health:-6}},
+        risk:{p:.06, health:-8}};
+      return finish('짐을 지고 하루를 보냈다.', applyEffects(e), '');
     });
-    add('tip','시세를 살핀다','거래의 감을 잡는다', 0, ()=>{
-      const e = {check:{stat:'int', diff:20, success:{}, fail:{}}};
-      const ok = rollStat('int', 20);
-      if(ok){ s.flags.marketTip = 1; logMsg('다음 거래에 도움이 될 시세를 파악했다.', 'gold'); }
-      return {text: ok? '쌀값과 무명값의 흐름을 읽었다.' : '값이 오르내려 종잡을 수 없다.', tone: ok?'good':''};
+    add('invest','돈을 굴린다','주식·채권·땅에 돈을 건다', 1.6, ()=>{
+      const early = ['joseon','gae','empire','colonial','liberation'].includes(town);
+      const e = {check:{stat:'int', diff:28, success: early?{money:rf(1.8,4)}:{stocks:rf(1.8,3.6)}, fail:{money:-1.2},
+        successText:'흐름을 읽고 값을 남겼다.', failText:'고점에 들어가 물렸다.'}};
+      return finish('창구에 주문을 넣었다.', applyEffects(e), '');
+    });
+    add('venture','사업을 일군다','가게·공장·땅을 마련한다', 4, ()=>{
+      const e = {check:{stat:'trd', diff:32, success:{asset:makeShopAsset(), fame:1}, fail:{money:-3},
+        successText:'새 사업이 자리를 잡았다.', failText:'자본만 태우고 문을 닫았다.'}, risk:{p:.12, money:-2, text:'거래처가 부도났다.'}};
+      return finish('사업 서류에 서명했다.', applyEffects(e), 'hist');
     });
   }
 
-  if(type==='school'){
-    add('study','글을 읽고 배운다','지략을 기른다', 0.3, ()=>{
-      const g = ri(1,2);
-      const e = {stat:{int:g}, health:-2, money:0};
-      return finish('촛불을 켜고 책을 폈다.', applyEffects(e), 'good');
+  if(hub==='train'){
+    add('study','글과 기술을 익힌다','지략을 기른다', 0.3, ()=>{
+      return finish('촛불을 켜고 책을 폈다.', applyEffects({stat:{int:ri(1,3)}, health:-1}), 'good');
     });
-    add('job','훈장·교사 자리','가르치는 일을 구한다', 0, ()=>tryJob('school'));
-    add('exam','시험에 응시한다','지략으로 명예를 얻는다', 0.8, ()=>{
-      const e = {check:{stat:'int', diff:34, success:{fame:5, honor:3, money:1, flags:{educated:1}}, fail:{fame:-1, health:-2}, successText:'합격자 명단에 이름이 올랐다.', failText:'낙방했다. 책을 덮을 수는 없었다.'}};
+    add('drill','몸을 단련한다','무예와 체력을 기른다', 0.2, ()=>{
+      return finish('땀을 흘려 몸을 만들었다.', applyEffects({stat:{mar:1, vit:1}, health:-2}), 'good');
+    });
+    add('heal','몸을 돌본다','약을 짓고 치료를 받는다', 1.0, ()=>{
+      const gain = s.pc.health < 40 ? ri(30,42) : ri(18,26);
+      return finish('의원의 문을 두드렸다.', applyEffects({health:gain}), 'good');
+    });
+    add('exam','시험·자격에 도전한다','지략으로 이름을 얻는다', 0.8, ()=>{
+      const e = {check:{stat:'int', diff:31, success:{fame:5, honor:3, money:1, flags:{educated:1}},
+        fail:{fame:-1, health:-2}, successText:'합격자 명단에 이름이 올랐다.', failText:'낙방했다. 책을 덮을 수는 없었다.'}};
       return finish('시험장에 들어섰다.', applyEffects(e), 'hist');
     });
-    add('child','자녀를 공부시킨다','자녀의 교육을 늘린다', 1.2, ()=>{
-      const c = pickChild();
-      if(!c) return {text:'가르칠 자녀가 없다.', tone:'bad'};
-      c.edu = (c.edu||0)+2;
-      logMsg(`${c.name}의 교육이 늘었다. (${c.edu})`, 'good');
-      return {text:`${c.name}의 손에 책을 쥐여주었다.`, tone:''};
-    });
   }
 
-  if(type==='tavern'){
-    add('drink','술 한잔','사람들 사이에 앉는다', 0.3, ()=>{
-      const e = {health:-2, stat:{net:1}};
-      return finish('탁주 한 사발을 비웠다.', applyEffects(e), '');
-    });
-    add('net','인맥을 넓힌다','새로운 사람을 만난다', 0.2, ()=>{
-      const e = {check:{stat:'net', diff:24, success:{}, fail:{fame:-1}}};
-      const ok = rollStat('net', 24);
+  if(hub==='social'){
+    add('network','사람들을 만난다','새로운 인연을 만든다', 0.2, ()=>{
+      const ok = rollStat('net', 23);
       if(ok){ const c = makeContact(); addContact(c); logMsg(`${c.name}(${c.role})과 인연이 닿았다.`, 'good'); }
       return {text: ok ? '술자리에서 쓸 만한 사람을 알게 되었다.' : '어색한 자리였다. 아무도 기억하지 못할 것이다.', tone: ok?'good':''};
     });
-    add('info','정보를 듣는다','세상의 소문을 줍는다', 0, ()=>{
-      const ok = rollStat('int', 22);
+    add('gossip','소문을 듣는다','세상의 값과 움직임을 읽는다', 0.3, ()=>{
+      const ok = rollStat('int', 21);
       if(ok){
         const tips = ['어느 상회가 곧 문을 닫는다더라.','북쪽에서 곡식이 들어온다더라.','새로 생긴 관청에 사람을 구한다더라.','어느 집안이 혼처를 찾고 있다더라.'];
+        s.flags.marketTip = 1;
         logMsg('소문: ' + pick(tips), 'gold');
       }
       return {text: ok ? '술잔 너머로 쓸 만한 이야기가 들려왔다.' : '술값만 나갔다.', tone: ok?'gold':''};
     });
-    add('date','인연을 만난다','혼인 전, 마음을 나눈다', 0.5, ()=>{
+    add('figures','역사 인물을 만난다','시대의 사람과 인연을 쌓는다', 0, ()=>{
+      return {text:'시대의 사람들을 찾아 나섰다.', tone:'hist', modal:'figures'};
+    });
+    add('courtship','인연을 만난다','혼인 전, 마음을 나눈다', 0.3, ()=>{
       if(s.family.spouse) return {text:'이미 배우자가 있다.', tone:''};
       if(!s.courtship){
         s.courtship = makeCandidate();
-        s.courtship.affection = 20;
+        s.courtship.affection = 24;
         logMsg(`${s.courtship.name}을(를) 알게 되었다.`, 'gold');
         return {text:`${s.courtship.name}. ${s.courtship.className} 집안의 사람이다. 다시 만나면 가까워질 수 있다.`, tone:'gold'};
       }
@@ -420,54 +660,9 @@ function actionsFor(type){
       logMsg(`${c.name}과(와) 가까워졌다. 호감 ${c.affection}`, 'good');
       return {text:`${c.name}, 미소를 지었다. (호감 ${c.affection}/100)`, tone:'good'};
     });
-  }
-
-  if(type==='clinic'){
-    add('treat','진료를 받는다','약을 짓고 몸을 돌본다', 1.2, ()=>{
-      const e = {health:ri(18,28), money:-0};
-      return finish('의원의 문을 두드렸다.', applyEffects(e), 'good');
-    });
-    add('hospital','입원한다','큰돈을 들여 치료한다', 4, ()=>{
-      s.ap = 0;
-      const e = {health:45};
-      return finish('입원하여 며칠을 누웠다.', applyEffects(e), 'good');
-    });
-    add('checkup','건강을 살핀다','몸 상태를 점검한다', 0.6, ()=>{
-      const h = s.pc.health;
-      const txt = h>80?'의원이 건강하다고 했다.':h>50?'무리하지 말라고 했다.':'치료가 필요하다고 했다.';
-      return {text:txt, tone:''};
-    });
-  }
-
-  if(type==='dojo'){
-    add('train','몸을 단련한다','무예와 체력을 기른다', 0.2, ()=>{
-      const e = {stat:{mar:1, vit:1}, health:-3};
-      return finish('땀을 흘려 몸을 만들었다.', applyEffects(e), 'good');
-    });
-    add('duel','결투·시합','몸으로 이름을 얻는다', 0, ()=>{
-      const e = {check:{stat:'mar', diff:28, success:{money:1.5, fame:3, health:-6}, fail:{health:-10, fame:-1}}, risk:{p:.12, health:-14}};
-      return finish('사람들이 둥글게 둘러섰다.', applyEffects(e), '');
-    });
-    add('militia','의병·군사 훈련','총을 들 준비를 한다', 0.3, ()=>{
-      if(!['colonial','empire','liberation'].includes(town)) return {text:'지금은 그런 때가 아니다.', tone:''};
-      s.flags.drilled = 1;
-      return finish('산속에서 총을 다루는 법을 익혔다.', applyEffects({stat:{mar:2}, wanted:2}), 'hist');
-    });
-  }
-
-  if(type==='estate'){
-    add('rest','쉰다','집에서 몸을 돌본다', 0, ()=>{
-      const e = {health:ri(6,12)};
-      return finish('마루에 누워 하루를 보냈다.', applyEffects(e), 'good');
-    });
-    add('family','가족과 시간을 보낸다','아이를 돌보고 어른을 모신다', 0, ()=>{
-      const e = {honor:1, childEdu:1, health:2};
-      return finish('아이의 머리를 쓰다듬었다.', applyEffects(e), '');
-    });
-    add('match','혼인을 중매한다','집안끼리 혼사를 맺는다', 2.6, ()=>{
+    add('match','혼인을 중매한다','집안끼리 혼사를 맺는다', 2.2, ()=>{
       if(s.family.spouse) return {text:'이미 배우자가 있다.', tone:''};
-      const e = {check:{stat:'net', diff:24, success:{}, fail:{money:-1, fame:-1}, successText:'중매인이 마음에 드는 상대를 데려왔다.', failText:'중매인이 발을 뺐다.'}};
-      const ok = rollStat('net', 24);
+      const ok = rollStat('net', 22);
       if(ok){
         s.matchCandidates = makeCandidates(3);
         logMsg('혼처 후보가 저택으로 찾아왔다.', 'hist');
@@ -475,11 +670,78 @@ function actionsFor(type){
       }
       return finish('혼처를 알아보았다.', applyEffects({money:-1, fame:-1}), '');
     });
+    add('giftbuy','선물을 산다','인연에게 건넬 물건', 1.0, ()=>{
+      s.flags.gift = (s.flags.gift||0)+1;
+      logMsg('선물을 장만했다. (인연을 만날 때 쓸 수 있다)', 'gold');
+      return {text:'비단 손수건과 과일, 값은 나갔지만 쓸 데가 있다.', tone:''};
+    });
+  }
+
+  if(hub==='state'){
+    add('focus','국가 중점을 정한다','시대의 방향을 고른다 (행동 2)', 0, ()=>{
+      return {text:'국가의 다음 중점을 고른다.', tone:'hist', modal:'nation'};
+    });
+    add('gov','관청에 청탁한다','돈과 인맥으로 일을 처리한다', 1.4, ()=>{
+      const e = {check:{stat:'net', diff:25, success:{rel:{court:6}, wanted:3, fame:1}, fail:{wanted:8, honor:-1},
+        successText:'인사가 웃으며 서류를 넘겨받았다.', failText:'돈만 받고 모른 척했다.'}};
+      return finish('관청의 뒷문을 두드렸다.', applyEffects(e), '');
+    });
+    add('cause','시국에 참여한다','시대의 싸움에 몸을 둔다', 0.4, ()=>{
+      const map = {
+        joseon:{text:'향약과 상소에 이름을 올렸다.', e:{honor:3, rel:{people:3}, fame:1}},
+        gae:{text:'개항 반대의 상소에 참여했다.', e:{honor:4, wanted:4, rel:{people:3}}},
+        empire:{text:'의병에 총과 곡식을 보냈다.', e:{honor:5, wanted:6, flags:{independence:1}, risk:{p:.18,health:-12,text:'산길에서 순사와 마주쳐 크게 다쳤다.'}}},
+        colonial:{text:'독립운동의 연락을 도왔다.', e:{honor:6, wanted:8, flags:{independence:1}, risk:{p:.2,health:-14,text:'연락망이 노출되어 헌병대에 끌려갔다.'}}},
+        liberation:{text:'새 나라의 조직에 참여했다.', e:{fame:4, rel:{court:4}, honor:2}},
+        industrial:{text:'노동자와 학생의 시위에 나섰다.', e:{honor:4, fame:3, wanted:5, rel:{people:4}}},
+        modern:{text:'시민운동의 서명에 이름을 올렸다.', e:{fame:3, honor:3, rel:{people:4}}},
+        ai:{text:'청년의 목소리에 힘을 보탰다.', e:{fame:3, honor:3, rel:{people:3}}}
+      };
+      const v = map[town] || map.modern;
+      return finish(v.text, applyEffects(v.e), 'hist');
+    });
+    add('press','언론에 글을 쓴다','지략으로 여론을 만든다', 0.3, ()=>{
+      const e = {check:{stat:'int', diff:27, success:{fame:3, money:1}, fail:{fame:-1, money:-0.3}},
+        risk:{p:['empire','colonial'].includes(town)?0.16:0.04, wanted:6, text:'글이 검열에 걸렸다.'}};
+      return finish('원고지를 폈다.', applyEffects(e), '');
+    });
+    if(['gae','empire','colonial','liberation'].includes(town)){
+      add('under','비밀 조직과 연계한다','은밀한 사람들을 돕는다', 1.2, ()=>{
+        const e = {check:{stat:'net', diff:27, success:{honor:4, wanted:5, flags:{independence:1}, rel:{people:3}},
+          fail:{wanted:10, health:-4}, successText:'암호를 맞추고 문을 통과했다.', failText:'미행에 붙잡힐 뻔했다.'},
+          risk:{p:.12, health:-10, wanted:8, text:'조직의 거점이 습격당했다.'}};
+        return finish('어두운 골목의 문을 두드렸다.', applyEffects(e), 'hist');
+      });
+    }
+  }
+
+  if(hub==='family'){
+    add('rest','쉰다','집에서 몸을 돌본다', 0, ()=>{
+      return finish('마루에 누워 하루를 보냈다.', applyEffects({health:ri(8,14)}), 'good');
+    });
+    add('together','가족과 시간을 보낸다','아이를 돌보고 어른을 모신다', 0, ()=>{
+      return finish('아이의 머리를 쓰다듬었다.', applyEffects({honor:1, childEdu:1, health:2}), '');
+    });
+    add('teach','자녀를 가르친다','교육과 인성을 기른다', 1.2, ()=>{
+      const c = pickChild();
+      if(!c) return {text:'가르칠 자녀가 없다.', tone:'bad'};
+      c.edu = (c.edu||0) + 2; c.affection = clamp((c.affection||50)+5,0,100);
+      logMsg(`${c.name}의 교육이 늘었다. (${c.edu})`, 'good');
+      return {text:`${c.name}과 마주 앉아 글을 가르쳤다.`, tone:'good'};
+    });
+    add('birth','아이를 기다린다','부부가 아이를 갖는다', 0, ()=>{
+      if(!s.family.spouse) return {text:'배우자가 없다.', tone:'bad'};
+      if(s.family.children.filter(c=>c.alive).length >= 4) return {text:'자녀가 이미 넷이다. 집안이 버거워진다.', tone:''};
+      s.ap = 0;
+      const c = tryBirth(false);
+      if(c) return {text:`${c.name}, 새 생명이 태어났다. 가문에 사람이 늘었다.`, tone:'good'};
+      return {text:'이번 달에는 아이가 생기지 않았다. 몸을 추슬렀다.', tone:''};
+    });
     add('adopt','양자를 들인다','대를 이을 아이를 맞는다', 4, ()=>{
       if(s.family.children.filter(c=>c.alive).length) return {text:'이미 자녀가 있다.', tone:''};
       if(s.money < 4) return {text:'양자 비용이 모자란다.', tone:'bad'};
-      const ok = rollStat('net', 28);
-      if(!ok){ s.money -= 2; logMsg('양자 들이기를 알아보았으나 뜻대로 되지 않았다.', 'bad'); return {text:'집안 어른들이 난색을 보였다. 수고비만 나갔다.', tone:'bad'}; }
+      const ok = rollStat('net', 25);
+      if(!ok){ s.money -= 1.5; logMsg('양자 들이기를 알아보았으나 뜻대로 되지 않았다.', 'bad'); return {text:'집안 어른들이 난색을 보였다. 수고비만 나갔다.', tone:'bad'}; }
       const gender = chance(0.5)?'m':'f';
       const old = s.year < 1945;
       const pool = gender==='m' ? (old?NAMES.maleOld:NAMES.maleModern) : (old?NAMES.femaleOld:NAMES.femaleModern);
@@ -492,172 +754,9 @@ function actionsFor(type){
       logMsg(`${given}${gender==='m'?' 군':' 양'}을(를) 양자로 들였다. (${age}세)`, 'hist');
       return {text:`${given}, 이제 가문의 아이가 되었다.`, tone:'good'};
     });
-    add('trychild','아이를 기다린다','부부가 아이를 갖는다', 0, ()=>{
-      if(!s.family.spouse) return {text:'배우자가 없다.', tone:'bad'};
-      if(s.family.children.filter(c=>c.alive).length >= 4) return {text:'자녀가 이미 넷이다. 집안이 버거워진다.', tone:''};
-      s.ap = 0;
-      const c = tryBirth(false);
-      if(c) return {text:`${c.name}, 새 생명이 태어났다. 가문에 사람이 늘었다.`, tone:'good'};
-      return {text:'이번 달에는 아이가 생기지 않았다. 몸을 추슬렀다.', tone:''};
-    });
-    add('edu','자녀를 가르친다','교육과 인성을 기른다', 1.4, ()=>{
-      const c = pickChild();
-      if(!c) return {text:'가르칠 자녀가 없다.', tone:'bad'};
-      c.edu = (c.edu||0) + 2; c.affection = clamp((c.affection||50)+5,0,100);
-      logMsg(`${c.name}의 교육이 늘었다. (${c.edu})`, 'good');
-      return {text:`${c.name}과 마주 앉아 글을 가르쳤다.`, tone:'good'};
-    });
-    add('will','유서와 족보를 정리한다','가문의 기록을 남긴다', 0.5, ()=>{
+    add('will','유서와 족보를 정리한다','가문의 기록을 남긴다', 0.4, ()=>{
       s.flags.will = 1;
       return finish('족보의 여백에 이름을 적었다.', applyEffects({honor:3, fame:1}), 'gold');
-    });
-  }
-
-  if(type==='black'){
-    add('smuggle','밀수·암거래','위험하지만 돈이 된다', 0.4, ()=>{
-      const e = {check:{stat:'trd', diff:28, success:{money:rf(2.4,5), wanted:7}, fail:{wanted:14, health:-7}}, risk:{p:.15, wanted:12, health:-10}};
-      return finish('어두운 골목에서 짐을 넘겨받았다.', applyEffects(e), 'bad');
-    });
-    add('gamble','도박','한판에 건다', 1.6, ()=>{
-      const win = chance(0.42);
-      if(win){ applyEffects({money:2.4}); return {text:'주사위가 좋게 나왔다. 돈이 두 배가 되었다.', tone:'gold'}; }
-      applyEffects({money:-2.4, fame:-1});
-      return {text:'패를 잘못 읽었다. 판돈을 잃었다.', tone:'bad'};
-    });
-    add('forgery','서류를 위조한다','신분과 이름을 바꾼다', 1.2, ()=>{
-      const e = {check:{stat:'int', diff:30, success:{wanted:-22, honor:-2}, fail:{wanted:14, health:-6}}, risk:{p:.2, wanted:16, text:'위조한 문서가 발각되었다.'}};
-      return finish('서기에게 돈을 건넸다.', applyEffects(e), 'bad');
-    });
-    add('loan','사채를 쓴다','급한 돈을 빌린다', 0, ()=>{
-      s.money += 3; s.debt += 4.2;
-      logMsg(`사채 ${moneyText(4.2)}을 빌렸다. (이자 붙음)`, 'bad');
-      return {text:'돈은 당장 필요했다. 이자는 나중의 일이다.', tone:'bad'};
-    });
-    if(town==='modern' || town==='ai'){
-      add('gang','뒷골목과 부딪힌다','사채업자와의 충돌', 0, ()=>{
-        G.pendingBattle = 'gang';
-        return {text:'뒷골목의 셈이 틀어졌다. 사람들이 몰려온다.', tone:'bad'};
-      });
-    }
-    add('weapon','무기를 마련한다','전투에 대비한다', 2.2, ()=>{
-      s.flags.weapon = 1;
-      return {text:'낡았지만 쓸 만한 총을 손에 넣었다.', tone:''};
-    });
-  }
-
-  if(type==='port'){
-    add('labor','부두에서 일한다','몸으로 돈을 번다', 0, ()=>{
-      const e = {check:{stat:'vit', diff:18, success:{money:0.9, health:-5}, fail:{health:-8}}, risk:{p:.08, health:-10}};
-      return finish('짐을 지고 배를 오갔다.', applyEffects(e), '');
-    });
-    add('traderoute','배를 이용해 무역한다','상술로 이익을 낸다', 1.8, ()=>{
-      const e = {check:{stat:'trd', diff:30, success:{money:rf(2.8,6)}, fail:{money:-1.6, health:-4}}, risk:{p:.1, money:-1, text:'풍랑을 만나 짐을 잃었다.'}};
-      return finish('부두에서 배를 골랐다.', applyEffects(e), '');
-    });
-    add('stow','밀항한다','먼 곳으로 몸을 피한다', 1.4, ()=>{
-      if(town!=='colonial' && town!=='liberation') return {text:'지금은 밀항할 곳이 없다.', tone:''};
-      const e = {check:{stat:'net', diff:26, success:{wanted:-10, money:-0.4}, fail:{wanted:12, health:-8}}, risk:{p:.2, health:-16, wanted:10, text:'숨은 배에서 잡혀 물에 뛰어들었다.'}};
-      const p = applyEffects(e);
-      if(!s.unlocked.manchuria && chance(.5)){ s.unlocked.manchuria = true; }
-      return finish('밤배에 몸을 실었다.', p, 'bad');
-    });
-  }
-
-  if(type==='news'){
-    add('job','기자 자리','글을 써서 먹고산다', 0, ()=>tryJob('news'));
-    add('write','기사를 쓴다','지략으로 명성을 얻는다', 0.3, ()=>{
-      const e = {check:{stat:'int', diff:28, success:{money:1.1, fame:3}, fail:{fame:-1, money:-0.3}}, risk:{p:.1, wanted:6, text:'기사가 검열에 걸렸다.'}};
-      return finish('원고지를 폈다.', applyEffects(e), '');
-    });
-    add('ad','광고·여론을 만든다','돈으로 이름을 알린다', 2, ()=>{
-      return finish('신문에 이름을 실었다.', applyEffects({fame:4, honor:1, money:0}), 'gold');
-    });
-    add('expose','진실을 쓴다','검열을 뚫고 사실을 알린다', 0.5, ()=>{
-      if(town!=='colonial' && town!=='empire') return {text:'지금은 쓸 이야기가 없다.', tone:''};
-      const e = {check:{stat:'int', diff:34, success:{fame:5, honor:4, wanted:10, flags:{independence:1}}, fail:{wanted:16, health:-8}}, risk:{p:.2, health:-18, wanted:10, text:'취조실에서 밤을 새웠다.'}};
-      return finish('검열의 눈을 피해 원고를 넘겼다.', applyEffects(e), 'hist');
-    });
-  }
-
-  if(type==='factory'){
-    add('job','회사·공장에 취업','조직의 한 자리를 얻는다', 0, ()=>tryJob('factory'));
-    add('work','현장에서 일한다','몸으로 월급을 만든다', 0, ()=>{
-      const e = {check:{stat:'vit', diff:20, success:{money:0.9, health:-5}, fail:{health:-8}}, risk:{p:.08, health:-10}};
-      return finish('기계 앞에 섰다.', applyEffects(e), '');
-    });
-    add('learn','기술을 배운다','지략과 실무를 익힌다', 0.6, ()=>{
-      return finish('기술자의 손끝을 따라 했다.', applyEffects({stat:{int:1}, health:-2, flags:{skilled:1}}), 'good');
-    });
-    add('venture','사업에 투자한다','공장과 사업에 돈을 건다', 4, ()=>{
-      const e = {check:{stat:'trd', diff:34, success:{money:rf(3,7), asset:{type:'factory',name:'작은 공장 지분',value:6,rent:.25}}, fail:{money:-4}}, risk:{p:.15, money:-2, text:'거래처가 부도났다.'}};
-      return finish('사업 서류에 서명했다.', applyEffects(e), 'hist');
-    });
-  }
-
-  if(type==='exchange'){
-    add('invest','주식·펀드에 투자','돈을 굴린다', 2.4, ()=>{
-      const e = {check:{stat:'int', diff:30, success:{stocks:2.4}, fail:{money:-1.2}}, risk:{p:.1, money:-1}};
-      return finish('증권 창구에 주문을 냈다.', applyEffects(e), '');
-    });
-    add('sellstock','주식을 판다','평가액을 현금으로 바꾼다', 0, ()=>{
-      if(s.stocks <= 0) return {text:'가진 주식이 없다.', tone:'bad'};
-      const v = s.stocks; s.stocks = 0; s.money += v*0.97;
-      logMsg(`주식을 팔아 ${moneyText(v*0.97)}을 손에 넣었다.`, 'good');
-      return {text:'증권사 직원이 서류를 넘겼다.', tone:'good'};
-    });
-    add('property','부동산을 산다','땅과 집을 사들인다', 6, ()=>{
-      const e = {check:{stat:'trd', diff:28, success:{asset:{type:'land',name:'번화가의 땅',value:8,rent:.18}, fame:1}, fail:{money:-1.5}}, risk:{p:.1, money:-1}};
-      return finish('등기소에 다녀왔다.', applyEffects(e), 'hist');
-    });
-    add('sellasset','자산을 판다','부동산을 현금화한다', 0, ()=>{
-      if(!s.assets.length) return {text:'팔 자산이 없다.', tone:'bad'};
-      const a = s.assets[0];
-      const v = a.value * (0.9 + Math.random()*0.35);
-      s.money += v*0.96; s.assets.shift();
-      logMsg(`«${a.name}»을 팔아 ${moneyText(v*0.96)}을 마련했다.`, 'good');
-      return {text:'집주인과 값이 맞았다.', tone:'good'};
-    });
-    if(town==='modern' || town==='ai'){
-      add('negotiate','경쟁사와 협상한다','시장을 둘러싼 결전', 1, ()=>{
-        G.pendingBattle = 'rival';
-        return {text:'회의실 문이 닫혔다. 숫자와 자존심이 걸린 싸움이다.', tone:'hist'};
-      });
-    }
-    add('fund','투자 조합에 돈을 맡긴다','크게 걸어본다', 3.2, ()=>{
-      const e = {check:{stat:'int', diff:32, success:{money:rf(2,6)}, fail:{money:-3.2}}, risk:{p:.18, money:-1, text:'운용사가 사라졌다.'}};
-      return finish('계약서에 도장을 찍었다.', applyEffects(e), 'hist');
-    });
-  }
-
-  if(type==='secret'){
-    add('fund','독립운동 자금을 댄다','조국을 위해 돈을 쓴다', 1.8, ()=>{
-      return finish('은밀한 곳에서 봉투를 건넸다.', applyEffects({money:-1.8, honor:4, wanted:5, flags:{independence:2}, rel:{people:3}}), 'hist');
-    });
-    add('join','비밀 조직에 몸을 담는다','목숨을 건 선택', 0, ()=>{
-      const key = town==='colonial' ? (s.year>=1920?'manchu':'colonialraid') : 'uibyeong';
-      G.pendingBattle = key;
-      s.flags.independence = (s.flags.independence||0)+2;
-      return {text:'암호를 외우고 문을 두드렸다.', tone:'hist'};
-    });
-    add('network','연락망을 만든다','사람을 잇는다', 0.4, ()=>{
-      const e = {check:{stat:'net', diff:28, success:{rel:{people:4}, wanted:3}, fail:{wanted:8}}, risk:{p:.15, wanted:10, text:'미행에 붙잡힐 뻔했다.'}};
-      return finish('약속 장소로 갔다.', applyEffects(e), 'hist');
-    });
-    add('arms','무기와 폭탄을 마련한다','위험한 준비', 2.4, ()=>{
-      const e = {money:-2.4, flags:{weapon:1}, wanted:8, honor:2};
-      return finish('무기를 숨겨 왔다.', applyEffects(e), 'bad');
-    });
-  }
-
-  if(type==='church'){
-    add('pray','기도한다','마음의 안정을 찾는다', 0, ()=>{
-      return finish('조용히 무릎을 꿇었다.', applyEffects({health:4, honor:1}), 'good');
-    });
-    add('school','선교사에게 배운다','영어와 신학문', 0.8, ()=>{
-      return finish('선교사의 책을 펼쳤다.', applyEffects({money:-0.8, stat:{int:2}, flags:{educated:1}}), 'good');
-    });
-    add('charity','구제와 자선','사람들을 돕는다', 1, ()=>{
-      return finish('쌀 자루를 나누어 주었다.', applyEffects({money:-1, honor:3, fame:1, rel:{people:2}}), 'gold');
     });
   }
 
@@ -668,12 +767,15 @@ function finish(text, parts, tone){
   return {text, parts, tone:tone||''};
 }
 
-function doAction(type, id){
+function doAction(hub, id){
   const s = G.state;
   if(!s || s.ended) return {ok:false};
   if(s.pendingDeath) return {ok:false};
-  const a = actionsFor(type).find(x=>x.id===id);
+  const a = hubActions(hub).find(x=>x.id===id);
   if(!a) return {ok:false, msg:'그런 행동은 없다.'};
+  // 안내용 행동: 행동력을 쓰지 않고 창만 연다.
+  if(id==='figures') return {ok:true, text:'시대의 사람들', modal:'figures', silent:true};
+  if(id==='focus') return {ok:true, text:'국가 중점', modal:'nation', silent:true};
   if(s.ap < 1) return {ok:false, msg:'이번 달 행동력을 다 썼다.'};
   if(a.cost && s.money < a.cost) return {ok:false, msg:'자금이 모자란다.'};
 
@@ -690,6 +792,13 @@ function doAction(type, id){
     if(clean.length) logMsg(clean.join(' · '), res.tone==='bad'?'bad':'');
   }
   if(res.modal) G.actionModal = res.modal;
+  // 행동 사이 돌발 소식 (선택 없이 조용히 지나가는 사건)
+  if(!res.modal && chance(0.16)){
+    const re = pick(RANDOM_EVENTS);
+    const mp = applyEffects(re.effects || {});
+    logMsg(re.text, (re.effects && (re.effects.health<0 || re.effects.money<0)) ? 'bad' : '');
+    if(mp.length) logMsg(mp.join(' · '), '');
+  }
   checkDeath();
   saveGame(true);
   return Object.assign({ok:true}, res);
@@ -722,7 +831,6 @@ function addContact(c){
 /* ---------------- 혼인 ---------------- */
 function makeCandidate(){
   const gender = G.state.pc.gender === 'm' ? 'f' : 'm';
-  const oldEra = ['joseon','gae','empire','colonial','liberation'].includes(G.state.era);
   const name = (G.state.pc.gender==='m'? pick(NAMES.femaleOld) : pick(NAMES.maleOld)) + ' ' + (G.state.pc.gender==='m'?'낭자':'서방');
   const classes = ['양반','중인','상민','의원 집안','관리 집안','상회 집안'];
   const stats = {};
@@ -772,9 +880,9 @@ function tryBirth(force){
   const kids = s.family.children.filter(c=>c.alive);
   if(kids.length >= 4) return null;
   const ageNow = sp.marryAge !== undefined ? sp.marryAge + (s.year - sp.marryYear) : sp.age;
-  if(ageNow > 43 && s.pc.gender==='m') return null;
-  if(s.pc.gender==='f' && s.pc.age > 43) return null;
-  const p = force ? 1 : 0.22;
+  if(ageNow > 45 && s.pc.gender==='m') return null;
+  if(s.pc.gender==='f' && s.pc.age > 45) return null;
+  const p = force ? 1 : 0.4;
   if(!chance(p)) return null;
   const gender = chance(0.5) ? 'm' : 'f';
   const oldEra = s.year < 1945;
@@ -792,7 +900,7 @@ function tryBirth(force){
   s.family.children.push(child);
   s.statsLife.children++;
   logMsg(`${given}${gender==='m'?' 군':' 양'}이 태어났다. 가문에 새 사람이 늘었다.`, 'hist');
-  applyEffects({honor:2, health:-2});
+  applyEffects({honor:2, health:-1});
   saveGame(true);
   return child;
 }
@@ -815,6 +923,15 @@ function checkDeath(){
   const s = G.state;
   if(!s || s.ended || s.pendingDeath) return;
   if(s.pc.health <= 0){
+    // 가문의 구원: 4년에 한 번, 돈이 있으면 위기를 넘긴다 (난이도 완화)
+    const last = s.flags.lastRescue === undefined ? -99 : s.flags.lastRescue;
+    if(s.year - last >= 4 && s.money >= 0.8){
+      s.flags.lastRescue = s.year;
+      s.money = Math.max(0, s.money - 0.8);
+      s.pc.health = 24;
+      logMsg('몸이 버티지 못했으나 가족이 약을 구해 왔다. 위기를 넘겼다. (건강 24)', 'hist');
+      return;
+    }
     s.pendingDeath = {cause:'병으로 몸이 다했다'};
     G.pendingDeath = s.pendingDeath;
   }
@@ -822,10 +939,10 @@ function checkDeath(){
 function naturalDeathRoll(){
   const s = G.state;
   const age = s.pc.age;
-  if(age < 48) return;
-  let p = Math.pow(age-47, 2)/65000;
-  if(s.pc.health < 30) p += 0.02;
-  if(s.pc.health < 15) p += 0.04;
+  if(age < 50) return;
+  let p = Math.pow(age-49, 2)/130000;
+  if(s.pc.health < 30) p += 0.012;
+  if(s.pc.health < 15) p += 0.025;
   if(chance(p)){
     s.pendingDeath = {cause:'노환으로 세상을 떠났다'};
     G.pendingDeath = s.pendingDeath;
@@ -837,6 +954,26 @@ function dieNow(cause){
   G.pendingDeath = s.pendingDeath;
 }
 
+function adoptHeir(){
+  const s = G.state;
+  if(!s || !s.pendingDeath) return {ok:false, msg:'아직 그때가 아니다.'};
+  if(s.money < 4) return {ok:false, msg:'양자 비용이 모자란다.'};
+  if(primeHeir().length) return {ok:false, msg:'이미 후계자가 있다.'};
+  s.money -= 4;
+  const gender = chance(0.5)?'m':'f';
+  const old = s.year < 1945;
+  const pool = gender==='m' ? (old?NAMES.maleOld:NAMES.maleModern) : (old?NAMES.femaleOld:NAMES.femaleModern);
+  const given = pick(pool);
+  const age = ri(8,16);
+  const base = {}; STAT_ORDER.forEach(k=>{ base[k] = 16 + ri(0,14); });
+  const child = {id:'k'+Date.now()+ri(0,999), name:given, given, gender, birthYear:s.year-age,
+    alive:true, edu:ri(0,4), health:100, base, affection:50, trait:pick(NAMES.traits), adopted:true};
+  s.family.children.push(child);
+  logMsg(`대를 잇기 위해 ${given}${gender==='m'?' 군':' 양'}을(를) 양자로 들였다. (${age}세)`, 'hist');
+  saveGame(true);
+  return {ok:true, name:given, age};
+}
+
 function succeedWith(heirId){
   const s = G.state;
   if(!s.pendingDeath) return {ok:false, msg:'아직 죽지 않았다.'};
@@ -846,7 +983,6 @@ function succeedWith(heirId){
   if(age < 6) return {ok:false, msg:'너무 어린 아이는 가문을 잇기 어렵다.'};
 
   const old = s.pc;
-  // 이전 세대 기록
   const rec = s.chronicle[s.chronicle.length-1];
   rec.deathYear = s.year;
   rec.job = old.job ? old.job.name : '무직';
@@ -855,10 +991,9 @@ function succeedWith(heirId){
   rec.summary = summarizeLife(old);
 
   const st = childStats(heir);
-  // 상속: 자산은 유지, 현금 일부 분할
-  const inheritance = Math.max(0, s.money * 0.7);
+  const inheritance = Math.max(0, s.money * 0.8);
   s.money = inheritance;
-  s.debt = s.debt * 0.8;
+  s.debt = s.debt * 0.7;
   s.generation++;
   s.pc = {
     surname: old.surname,
@@ -868,9 +1003,9 @@ function succeedWith(heirId){
     birthYear: heir.birthYear,
     age: age,
     stats: st,
-    health: clamp(80 + ri(-4,8), 40, 100),
-    fame: Math.round(old.fame * 0.6 + 6),
-    honor: Math.round(old.honor * 0.75 + 4),
+    health: clamp(84 + ri(-4,8), 45, 100),
+    fame: Math.round(old.fame * 0.55 + 6),
+    honor: Math.round(old.honor * 0.62 + 6),
     job: null,
     traits: [heir.trait]
   };
@@ -886,7 +1021,6 @@ function succeedWith(heirId){
   s.pendingDeath = null;
   G.pendingDeath = null;
   s.chronicle.push({gen:s.generation, name:s.pc.name, birthYear:s.pc.birthYear, deathYear:null, origin:'계승', summary:`${s.year}년, ${old.name}의 뒤를 이어 가문을 잇다.`});
-  s.family.siblings = (s.family.siblings||[]).concat([]);
   logMsg(`${s.pc.name}, ${age}세에 가문을 이어받았다. 조상의 이름이 어깨에 얹힌다.`, 'hist');
   saveGame(true);
   return {ok:true};
@@ -905,6 +1039,15 @@ function summarizeLife(pc){
 }
 
 /* ---------------- 시간 진행 ---------------- */
+function figureEncounter(){
+  const s = G.state;
+  const pool = FIGURES.filter(f=>figInEra(f) && figState(f.id).met && f.cities.includes(s.city));
+  if(!pool.length) return null;
+  const f = pick(pool);
+  const fs = figState(f.id);
+  fs.aff = clamp(fs.aff + 2, 0, 100);
+  return f;
+}
 function tick(opts){
   opts = opts || {};
   const s = G.state;
@@ -927,46 +1070,46 @@ function tick(opts){
     saveGame(true);
   }
 
-  // 생활비
+  // 생활비 (완화: 0.42 + 0.12 · 식량 0.14)
   const members = household();
-  const living = 0.62 + 0.18*(members-1);
-  const foodNeed = 0.24 * members;
+  const living = 0.42 + 0.12*(members-1);
+  const foodNeed = 0.14 * members;
   if(s.money >= living) s.money -= living;
-  else { s.debt += (living - s.money)*1.2; s.money = 0; }
+  else { s.debt += (living - s.money)*0.8; s.money = 0; }
   if(s.food >= foodNeed) s.food -= foodNeed;
   else {
     const lack = foodNeed - s.food; s.food = 0;
-    s.pc.health = clamp(s.pc.health - Math.round(lack*16), 0, 100);
+    s.pc.health = clamp(s.pc.health - Math.round(lack*10), 0, 100);
     out.notices.push('먹을 것이 모자라 몸이 쇠했다. 장에서 곡식을 사야 한다.');
     logMsg('배를 곯았다. 건강이 떨어졌다.', 'bad');
   }
 
   // 수입
   if(s.pc.job){
-    const pay = s.pc.job.pay * (1 + (s.pc.stats.net-20)*0.004);
+    const nat = nationView();
+    const pay = s.pc.job.pay * (1 + (s.pc.stats.net-20)*0.003) * (0.92 + nat.industry/500);
     s.money += pay;
   }
-  // 배우자와 장성한 자녀의 일손
-  if(s.family.spouse) s.money += 0.28;
+  if(s.family.spouse) s.money += 0.26;
   s.family.children.forEach(c=>{
     const a = s.year - c.birthYear;
     if(c.alive && a >= 14 && a <= 65) s.money += 0.16;
   });
   s.assets.forEach(a=>{ if(a.rent) s.money += a.rent; });
   if(s.stocks > 0){
-    const drift = (Math.random()-0.5)*0.09;
+    const drift = (Math.random()-0.5)*0.08;
     s.stocks = Math.max(0, s.stocks * (1+drift));
   }
 
-  // 빚 이자
+  // 빚 이자 (완화)
   if(s.debt > 0){
-    s.debt *= 1.025;
-    if(s.debt > 60){
+    s.debt *= 1.012;
+    if(s.debt > 150){
       s.assets.splice(0,1);
       s.debt *= 0.5;
       out.notices.push('빚에 눌려 자산 하나를 처분했다.');
     }
-    if(s.debt > 120 && s.money < 1){
+    if(s.debt > 300 && s.money < 1){
       s.ended = true; s.ending = 'bankrupt';
       out.ended = true;
       return out;
@@ -974,29 +1117,29 @@ function tick(opts){
   }
 
   // 건강
-  if(s.pc.health < 100 && s.food > 0) s.pc.health = clamp(s.pc.health + 1.4, 0, 100);
-  if(s.pc.age > 50) s.pc.health = clamp(s.pc.health - (s.pc.age-50)*0.045, 0, 100);
-  if(s.pc.age > 65) s.pc.health = clamp(s.pc.health - 0.6, 0, 100);
-  if(chance(0.035) && s.pc.health < 55){
-    s.pc.health = clamp(s.pc.health - ri(4,10), 0, 100);
+  if(s.pc.health < 100 && s.food > 0) s.pc.health = clamp(s.pc.health + 2.0, 0, 100);
+  if(s.pc.age > 50) s.pc.health = clamp(s.pc.health - (s.pc.age-50)*0.035, 0, 100);
+  if(s.pc.age > 66) s.pc.health = clamp(s.pc.health - 0.45, 0, 100);
+  if(chance(0.022) && s.pc.health < 50){
+    s.pc.health = clamp(s.pc.health - ri(3,7), 0, 100);
     out.notices.push('몸살이 났다. 몸이 무겁다.');
     logMsg('몸살이 났다. 약을 지어야 한다.', 'bad');
   }
 
   // 수배
-  if(s.wanted > 0) s.wanted = clamp(s.wanted - 0.7, 0, 100);
-  if(s.wanted >= 85 && ['empire','colonial','liberation'].includes(s.era) && chance(0.05)){
+  if(s.wanted > 0) s.wanted = clamp(s.wanted - 0.8, 0, 100);
+  if(s.wanted >= 88 && ['empire','colonial','liberation'].includes(s.era) && chance(0.03)){
     s.pc.health = 0;
     s.pendingDeath = {cause:'체포되어 총살형을 당했다'};
     G.pendingDeath = s.pendingDeath;
     logMsg('헌병대에 끌려가 총살형을 당했다.', 'bad');
     return out;
   }
-  if(s.wanted > 60 && chance(0.14)){
+  if(s.wanted > 65 && chance(0.08)){
     s.ap = 0;
-    s.pc.health = clamp(s.pc.health - 12, 0, 100);
-    s.wanted = 25;
-    s.money = Math.max(0, s.money - 1.5);
+    s.pc.health = clamp(s.pc.health - 8, 0, 100);
+    s.wanted = 22;
+    s.money = Math.max(0, s.money - 1.0);
     out.notices.push('순사에게 붙잡혀 며칠 갇혔다. 돈을 물고 풀려났다.');
     logMsg('체포되어 유치장에서 며칠을 보냈다.', 'bad');
   }
@@ -1005,7 +1148,7 @@ function tick(opts){
   if(s.month === 12) tryBirth(false);
 
   // 행동력 회복
-  s.apMax = 3 + (s.pc.stats.vit >= 55 ? 1:0);
+  s.apMax = 3 + (s.pc.stats.vit >= 50 ? 1:0);
   s.ap = s.apMax;
 
   // 역사 이벤트
@@ -1017,13 +1160,46 @@ function tick(opts){
     s.statsLife.events++;
   }
 
-  // 무작위 사건
-  if(!out.event && chance(0.22)){
+  // 돌발 선택 이벤트 (시대별) — 역사 이벤트가 없을 때 자주, 같은 사건은 8년 뒤에 다시
+  if(!out.event && chance(0.26)){
+    if(!s.flashYear) s.flashYear = {};
+    const pool = FLASH_EVENTS.filter(f=>(!f.eras || f.eras.includes(s.era)) && (s.year - (s.flashYear[f.id]===undefined?-99:s.flashYear[f.id]) >= 8));
+    if(pool.length){
+      const base = pick(pool);
+      const fe = Object.assign({}, base, {y:s.year, m:s.month, era:s.era, id:base.id+'_'+s.year});
+      fe.baseId = base.id;
+      out.event = fe;
+      G.pendingEvent = fe;
+      s.pendingEventId = fe.id;
+      s.flashYear[base.id] = s.year;
+    }
+  }
+
+  // 자동 소소한 사건
+  if(!out.event && chance(0.42)){
     const re = pick(RANDOM_EVENTS);
     const parts = applyEffects(re.effects || {});
     logMsg(re.text, (re.effects && (re.effects.health<0 || re.effects.money<0)) ? 'bad' : '');
     out.notices.push(re.text);
     if(parts.length) logMsg(parts.join(' · '), '');
+  }
+
+  // 사회 변화 소식
+  if(!out.event && chance(0.3)){
+    const pool = SOCIAL_EVENTS[s.era] || SOCIAL_EVENTS.modern;
+    const se = pick(pool);
+    const sp = applyEffects(se.effects || {});
+    logMsg('세상 소식: ' + se.text, '');
+    if(sp.length) logMsg(sp.join(' · '), '');
+  }
+
+  // 인연의 안부
+  if(!out.event && chance(0.08)){
+    const f = figureEncounter();
+    if(f){
+      logMsg(`${f.name}이(가) 사람을 보내 안부를 물었다. (호감 +2)`, 'gold');
+      out.notices.push(`${f.name}의 안부가 왔다.`);
+    }
   }
 
   // 사망 판정
@@ -1071,17 +1247,28 @@ function resolveChoice(choice){
   const ev = G.pendingEvent;
   let parts = [], extra = '';
   if(choice.effects){
-    parts = applyEffects(choice.effects);
-    extra = choice.outcome || (choice.effects.check ? '' : '');
+    const eff = Object.assign({}, choice.effects);
+    parts = applyEffects(eff);
+    extra = choice.outcome || '';
   } else if(choice.outcome){
     extra = choice.outcome;
   }
+  if(choice.effects && choice.effects.fig){
+    const fg = choice.effects.fig;
+    const fs = figState(ev.figId || '');
+    if(ev.figId && fs){
+      fs.aff = clamp(fs.aff + (fg.aff||0), 0, 100);
+      fs.trust = clamp(fs.trust + (fg.trust||0), 0, 100);
+      fs.eventDone = true;
+      parts.push(`호감 ${fg.aff>0?'+':''}${fg.aff||0} · 신뢰 ${fg.trust>0?'+':''}${fg.trust||0}`);
+    }
+  }
+  if(ev.figId) figState(ev.figId).eventDone = true;
   if(choice.outcome) logMsg(choice.outcome, 'hist');
   if(parts.length) logMsg(parts.filter(Boolean).join(' · '), '');
   if(!s.seen.includes(ev.id)) s.seen.push(ev.id);
   s.pendingEventId = null;
   G.pendingEvent = null;
-  // 사망/전투/후속
   checkDeath();
   saveGame(true);
   return {parts, extra, battle:G.pendingBattle, died:!!s.pendingDeath};
@@ -1092,11 +1279,12 @@ function startBattle(key){
   const cfg = BATTLES[key];
   if(!cfg) return;
   const s = G.state;
-  const maxHp = Math.round(38 + s.pc.stats.vit*0.9 + s.pc.health*0.3 + (s.flags.weapon?10:0));
+  const nat = nationView();
+  const maxHp = Math.round(44 + s.pc.stats.vit*1.0 + s.pc.health*0.3 + (s.flags.weapon?12:0) + nat.defense*0.25);
   G.battle = {
     key, cfg, round:1, maxRounds:cfg.rounds,
-    enemyMax: Math.round(cfg.power*1.7 + 20),
-    enemyHp: Math.round(cfg.power*1.7 + 20),
+    enemyMax: Math.round(cfg.power*1.45 + 14),
+    enemyHp: Math.round(cfg.power*1.45 + 14),
     playerMax: maxHp, playerHp: maxHp,
     log:[{t:'전투가 시작되었다. '+cfg.desc, cls:''}],
     result:null, loot:null
@@ -1108,45 +1296,42 @@ function battleTactic(tid){
   const b = G.battle, s = G.state;
   if(!b || b.result) return;
   const pc = s.pc, cfg = b.cfg;
+  const nat = nationView();
   const mar = pc.stats.mar + (s.flags.weapon?6:0), int = pc.stats.int, vit = pc.stats.vit;
   let dmg = 0, self = 0, line = '';
-  const enemyHit = () => Math.round(cfg.power*0.20 + rf(0,7) - vit*0.06);
+  const enemyHit = () => Math.round(cfg.power*0.17 + rf(0,6) - vit*0.06 - nat.defense*0.03);
 
   if(tid==='charge'){
     dmg = Math.round(7 + mar*0.42 + rf(0,6));
-    self = Math.round(4 + enemyHit()*0.75);
+    self = Math.round(4 + enemyHit()*0.7);
     line = `정면으로 돌격했다. 적에게 ${dmg}의 타격, 아군 피해 ${self}.`;
   } else if(tid==='flank'){
-    const ok = chance(clamp(0.35 + (int - cfg.power)/100, 0.12, 0.85));
+    const ok = chance(clamp(0.4 + (int - cfg.power)/100, 0.15, 0.88));
     if(ok){ dmg = Math.round(10 + mar*0.45 + int*0.2); self = Math.round(2 + rf(0,4)); line = `측면을 찔렀다. 적의 허를 찔러 ${dmg}의 피해.`; }
-    else { dmg = Math.round(3 + mar*0.1); self = Math.round(6 + enemyHit()); line = '기습이 읽혔다. 오히려 반격을 받았다.'; }
+    else { dmg = Math.round(3 + mar*0.1); self = Math.round(5 + enemyHit()); line = '기습이 읽혔다. 오히려 반격을 받았다.'; }
   } else if(tid==='scheme'){
-    const ok = chance(clamp(0.3 + (int - cfg.power)/90, 0.1, 0.88));
+    const ok = chance(clamp(0.35 + (int - cfg.power)/90, 0.12, 0.9));
     if(ok){ dmg = Math.round(9 + int*0.6); self = Math.round(1 + rf(0,3)); line = `계략이 통했다. 적이 흐트러지며 ${dmg}의 피해.`; }
-    else { dmg = Math.round(2 + int*0.1); self = Math.round(5 + enemyHit()); line = '계략이 간파당했다. 진형이 흔들렸다.'; }
+    else { dmg = Math.round(2 + int*0.1); self = Math.round(4 + enemyHit()); line = '계략이 간파당했다. 진형이 흔들렸다.'; }
   } else if(tid==='hold'){
     dmg = Math.round(3 + mar*0.1);
     self = Math.round(enemyHit()*0.4);
-    b.playerHp = Math.min(b.playerMax, b.playerHp + Math.round(6 + vit*0.1));
+    b.playerHp = Math.min(b.playerMax, b.playerHp + Math.round(7 + vit*0.1));
     line = `방어하며 숨을 골랐다. 적에게 ${dmg}의 피해, 몸을 추슬렀다.`;
   } else if(tid==='flee'){
-    if(chance(0.45)){ b.result='fled'; line='싸움을 피해 몸을 숨겼다.'; }
-    else { self = Math.round(enemyHit()*1.2 + 4); line='도망치다 붙잡혔다.'; }
+    if(chance(0.55)){ b.result='fled'; line='싸움을 피해 몸을 숨겼다.'; }
+    else { self = Math.round(enemyHit()*1.1 + 3); line='도망치다 붙잡혔다.'; }
   }
 
   b.enemyHp = Math.max(0, b.enemyHp - dmg);
   b.playerHp = Math.max(0, b.playerHp - self);
   b.log.push({t: line, cls: self>dmg?'hit':'good'});
 
-  if(b.result === 'fled'){
-    finishBattle('fled');
-    return;
-  }
+  if(b.result === 'fled'){ finishBattle('fled'); return; }
   if(b.enemyHp <= 0){ finishBattle('win'); return; }
   if(b.playerHp <= 0){ finishBattle('lose'); return; }
   b.round++;
   if(b.round > b.maxRounds){
-    // 판정
     if(b.enemyHp < b.enemyMax*0.5) finishBattle('win');
     else finishBattle('lose');
   }
@@ -1161,17 +1346,17 @@ function finishBattle(result){
     s.statsLife.battlesWon++;
     const loot = {};
     ['money','fame','honor'].forEach(k=>{ if(cfg.reward && cfg.reward[k]) loot[k] = cfg.reward[k]; });
-    s.pc.health = clamp(s.pc.health - ri(4,10), 0, 100);
+    s.pc.health = clamp(s.pc.health - ri(3,8), 0, 100);
     b.loot = loot;
     logMsg(`${cfg.title} — 이겼다.`, 'good');
     const rewardParts = applyEffects(Object.assign({}, loot));
     if(rewardParts.length) logMsg(rewardParts.join(' · '), 'good');
   } else if(result==='lose'){
     s.statsLife.battlesLost++;
-    s.pc.health = clamp(s.pc.health - ri(18,32), 0, 100);
-    s.wanted = clamp(s.wanted + (G.state.era==='colonial'? 16 : 6), 0, 100);
+    s.pc.health = clamp(s.pc.health - ri(14,26), 0, 100);
+    s.wanted = clamp(s.wanted + (s.era==='colonial'? 16 : 6), 0, 100);
     logMsg(`${cfg.title} — 패했다. 몸과 이름에 상처가 남았다.`, 'bad');
-    if(chance(0.12)){ dieNow('전장에서 목숨을 잃었다'); }
+    if(chance(0.05)){ dieNow('전장에서 목숨을 잃었다'); }
   } else {
     logMsg(`${cfg.title} — 싸움을 피했다.`, '');
     applyEffects({fame:-2});
@@ -1181,35 +1366,42 @@ function finishBattle(result){
 }
 
 /* ---------------- 저장 / 불러오기 ---------------- */
-const SAVE_KEY = 'gamun-chronicle-1864-v1';
+const SAVE_KEY = 'gamun-chronicle-1864-v2';
+const SAVE_KEY_OLD = 'gamun-chronicle-1864-v1';
 function saveGame(silent){
   try{
     const s = G.state;
     if(!s) return;
-    const data = {state:s, savedAt:Date.now()};
-    localStorage.setItem(SAVE_KEY, JSON.stringify(data));
+    localStorage.setItem(SAVE_KEY, JSON.stringify({state:s, savedAt:Date.now()}));
   }catch(err){ if(!silent) console.warn('save failed', err); }
 }
 function hasSave(){
-  try{ return !!localStorage.getItem(SAVE_KEY); }catch(e){ return false; }
+  try{ return !!(localStorage.getItem(SAVE_KEY) || localStorage.getItem(SAVE_KEY_OLD)); }catch(e){ return false; }
+}
+function migrateState(st){
+  if(!st) return st;
+  if(!st.figs) st.figs = {};
+  if(!st.nation) st.nation = {d:{stability:0,defense:0,industry:0}, powers:{}, factions:{}, focuses:{}};
+  if(!st.statsLife.figures) st.statsLife.figures = 0;
+  return st;
 }
 function loadGame(){
   try{
-    const raw = localStorage.getItem(SAVE_KEY);
+    const raw = localStorage.getItem(SAVE_KEY) || localStorage.getItem(SAVE_KEY_OLD);
     if(!raw) return false;
     const data = JSON.parse(raw);
     if(!data || !data.state) return false;
-    G.state = data.state;
+    G.state = migrateState(data.state);
     G.battle = null; G.pendingEvent = null; G.pendingDeath = G.state.pendingDeath || null;
     if(G.state.pendingEventId){
-      const ev = HISTORY.find(x=>x.id === G.state.pendingEventId);
+      const ev = HISTORY.find(x=>x.id === G.state.pendingEventId) || FLASH_EVENTS.find(x=>x.id === G.state.pendingEventId);
       if(ev) G.pendingEvent = ev;
       else G.state.pendingEventId = null;
     }
     return true;
   }catch(e){ return false; }
 }
-function clearSave(){ try{ localStorage.removeItem(SAVE_KEY); }catch(e){} }
+function clearSave(){ try{ localStorage.removeItem(SAVE_KEY); localStorage.removeItem(SAVE_KEY_OLD); }catch(e){} }
 
 function exportSave(){
   const s = G.state;
@@ -1220,26 +1412,37 @@ function importSave(text){
   try{
     const data = JSON.parse(text);
     if(!data.state) return false;
-    G.state = data.state;
+    G.state = migrateState(data.state);
     saveGame(true);
     return true;
   }catch(e){ return false; }
 }
 
 /* ---------------- 엔딩 ---------------- */
+function bestFigureEnding(){
+  const s = G.state;
+  let best = null, bestScore = -1;
+  FIGURES.forEach(f=>{
+    const fs = figState(f.id);
+    if(bondTier(fs) >= 5 && bondScore(fs) > bestScore){ best = f; bestScore = bondScore(fs); }
+  });
+  return best;
+}
 function computeEnding(){
   const s = G.state;
   const honor = s.pc.honor, indep = s.flags.independence||0, pro = s.flags.proJapan||0;
   const wealth = s.money + s.stocks + s.assets.reduce((a,x)=>a+x.value,0);
   if(s.ending === 'bankrupt') return {id:'bankrupt', title:'가문의 파산', text:'빚이 이름을 삼켰다. 가문의 문패는 내려지고, 사람들은 오래도록 그 이름을 잊지 않았다.'};
+  const bf = bestFigureEnding();
+  if(bf && bf.ending) return Object.assign({id:bf.ending.id, figure:bf.name}, bf.ending);
   if(indep >= 4 && honor >= 60) return Object.assign({id:'independence'}, EPILOGUE.independence);
   if(pro >= 4 && honor < 45) return Object.assign({id:'proJapan'}, EPILOGUE.proJapan);
-  if(wealth >= 60) return Object.assign({id:'rich'}, EPILOGUE.rich);
+  if(wealth >= 70) return Object.assign({id:'rich'}, EPILOGUE.rich);
   if(honor >= 70) return Object.assign({id:'honorHigh'}, EPILOGUE.honorHigh);
   return Object.assign({id:'normal'}, EPILOGUE.normal);
 }
 
-/* ---------------- 테스트/디버그 API ---------------- */
+/* ---------------- 디버그/테스트 API ---------------- */
 window.__game = {
   G,
   newGame,
@@ -1249,7 +1452,7 @@ window.__game = {
   tick,
   nextMonth,
   skipToEvent,
-  actionsFor,
+  hubActions,
   doAction,
   resolveChoice,
   startBattle,
@@ -1268,6 +1471,19 @@ window.__game = {
   clearSave,
   exportSave,
   importSave,
+  figList,
+  figAct,
+  figState,
+  primeHeir,
+  adoptHeir,
+  household,
+  checkDeath,
+  summarizeLife,
+  bondTier,
+  nationView,
+  chooseFocus,
+  FIGURES,
+  FLASH_EVENTS,
   get state(){ return G.state; },
   setState(st){ G.state = st; }
 };

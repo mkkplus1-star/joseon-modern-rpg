@@ -76,28 +76,28 @@ const ORIGINS = {
     id:'yangban', name:'몰락 양반', tag:'양반가의 마지막 자손',
     desc:'성씨는 있으나 전답은 없다. 글과 체면, 그리고 먼 친척의 이름이 유산의 전부다.',
     mods:{int:8, mar:2, trd:0, net:6, vit:-2},
-    money:6, fame:22, honor:62, food:4,
+    money:22, fame:22, honor:62, food:8,
     bonus:'서당·관아에서 지략과 인맥이 강하다. 상업에는 서툴다.'
   },
   jungin:{
     id:'jungin', name:'중인·역관', tag:'왜관과 역관의 집안',
     desc:'한문과 왜어, 청어를 섞어 배운 집안. 신분은 낮으나 귀에는 가깝다.',
     mods:{int:6, mar:0, trd:4, net:5, vit:0},
-    money:10, fame:14, honor:50, food:5,
+    money:28, fame:14, honor:50, food:9,
     bonus:'외국어와 실무에 밝아 개화기에 유리하다. 이중언어 보너스.'
   },
   sangmin:{
     id:'sangmin', name:'상민·보부상', tag:'보부상의 아들',
     desc:'등짐장수와 봇짐장수 사이에서 자랐다. 값과 길을 아는 것이 곧 재산이다.',
     mods:{int:0, mar:0, trd:9, net:3, vit:4},
-    money:14, fame:8, honor:44, food:6,
+    money:34, fame:8, honor:44, food:10,
     bonus:'상술이 뛰어나 장사와 협상에 강하다. 초기 자금이 넉넉하다.'
   },
   nobi:{
     id:'nobi', name:'천민·노비', tag:'종의 몸으로 태어나',
     desc:'주인의 집에서 태어났다. 이름은 불렸으나 족보에는 없다. 몸은 강하고, 잃을 것은 적다.',
     mods:{int:-2, mar:5, trd:2, net:-2, vit:9},
-    money:2, fame:2, honor:40, food:2,
+    money:16, fame:2, honor:40, food:6,
     bonus:'체력이 강하고 위기에서 쉽게 죽지 않는다. 신분 상승이 어렵다.'
   }
 };

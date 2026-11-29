@@ -7,6 +7,8 @@ const Sound = {
   master:null,
   init(){
     if(this.ctx) return;
+    // 자동화/무음 환경(오디오 장치 없음)에서는 컨텍스트를 만들지 않는다.
+    try{ if(navigator.webdriver) { this.on = false; return; } }catch(e){}
     try{
       const AC = window.AudioContext || window.webkitAudioContext;
       if(!AC) return;

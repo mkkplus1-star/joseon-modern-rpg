@@ -186,9 +186,18 @@ const UI = {
   },
 
   firstSteps(){
+    const s = G.state;
+    const origin = ORIGINS[s.pc.originId || 'yangban'] || null;
+    const prologue = {
+      yangban:'아버지의 빚과 집안의 족보 한 장이 남았다. 누구는 그것을 자존심이라 부르고, 누구는 그것을 사치라 부른다.',
+      jungin:'왜관의 문 좁은 틈으로 세상이 보였다. 말을 아는 것이 이 시대의 마지막 재산이었다.',
+      sangmin:'등짐을 지고 걸으면 등이 아프고, 값을 모르면 손해를 본다. 거리에서 자란 몸은 그것을 먼저 배웠다.',
+      nobi:'이름은 불렸으나 족보에는 없었다. 다만 목숨 하나는 누구의 것이 아니었다.'
+    };
     const body = `
       <div class="event-art"><span class="glyph">始</span><span class="yr">1864</span></div>
-      <p class="ev-text">당신은 이제 <em>${UI.esc(G.state.pc.name)}</em>. 한 달에 <em>행동 3회</em>가 주어진다. 다섯 개의 메뉴 중 하나를 골라 움직이고, <em>다음 달</em>을 누르면 세상이 흐른다.</p>
+      <p class="ev-text">1864년 봄, 대원군이 경복궁을 다시 세우고 세상의 값이 다시 매겨지던 때. <em>${UI.esc(s.pc.name)}</em>, ${s.pc.age}살의 이름이 이제 이 밖에 던져진다. ${prologue[origin?origin.id:'sangmin']||''}</p>
+      <p class="ev-text">한 달에 <em>행동 3회</em>. 다섯 개의 메뉴에서 살 길을 고집어내고, <em>다음 달</em>을 누를 때 세상과 역사가 함께 흐른다.</p>
       <div class="list">
         <div class="row"><div><div class="rn">① 생업 · 수련</div><div class="rd">일하고 벌고, 몸과 머리를 기른다. 돈과 건강이 삶의 바닥이다.</div></div></div>
         <div class="row"><div><div class="rn">② 교류 · 인연</div><div class="rd">시대의 인물을 만나 호감과 신뢰를 쌓는다. 인연은 자금과 기회가 된다.</div></div></div>
@@ -211,6 +220,17 @@ const UI = {
     UI.renderStage();
   },
 
+  snapshot(){
+    const s = G.state; if(!s) return null;
+    return {money:s.money, food:s.food, health:s.pc.health, fame:s.pc.fame, honor:s.pc.honor};
+  },
+  flash(){
+    document.body.classList.remove('scene-flash');
+    void document.body.offsetWidth;
+    document.body.classList.add('scene-flash');
+    setTimeout(()=>document.body.classList.remove('scene-flash'), 760);
+  },
+
   renderHUD(){
     const s = G.state;
     const e = ERA_MAP[s.era];
@@ -226,19 +246,32 @@ const UI = {
     document.getElementById('brand-sub').textContent = `${s.year} · ${e.name}`;
     document.getElementById('brand-seal').innerHTML = `<span>${s.pc.surname.slice(0,1)}</span>`;
 
+    const prev = UI._prevSnap;
+    const cur = UI.snapshot();
+    const mark = (d, txt, threshold) => {
+      if(!prev || Math.abs(d) < (threshold||0.005)) return '';
+      return `<em class="delta ${d>0?'up':'down'}">${txt}</em>`;
+    };
+    const dMoney = prev ? s.money - prev.money : 0;
+    const dFood = prev ? s.food - prev.food : 0;
+    const dHealth = prev ? s.pc.health - prev.health : 0;
+    const dFame = prev ? s.pc.fame - prev.fame : 0;
+    const dHonor = prev ? s.pc.honor - prev.honor : 0;
+    const pop = (d, t) => d>t ? 'pop-up' : (d<-t ? 'pop-down' : '');
     const chips = [
-      {i:'자금', v:moneyCompact(s.money), cls: s.money < 2 ? 'low':''},
-      {i:'식량', v:Math.floor(s.food)+'가마', cls: s.food < 2 ? 'low':''},
-      {i:'건강', v:Math.round(s.pc.health), cls: s.pc.health < 30 ? 'low':'high'},
-      {i:'명성', v:Math.round(s.pc.fame), cls:''},
-      {i:'명예', v:Math.round(s.pc.honor), cls: s.pc.honor < 20?'low':''},
-      {i:'수배', v:Math.round(s.wanted), cls: s.wanted > 0 ? 'warn':''},
-      {i:'부채', v: s.debt > 0 ? moneyCompact(s.debt) : '—', cls: s.debt > 0 ? 'warn':''},
-      {i:'인연', v: (s.statsLife.figures||0) + '명', cls:''}
+      {i:'자금', v:moneyCompact(s.money), cls: s.money < 2 ? 'low':'', d: mark(dMoney, (dMoney>0?'+':'−')+moneyCompact(Math.abs(dMoney)), 0.01), pop: pop(dMoney,0.01)},
+      {i:'식량', v:Math.floor(s.food)+'가마', cls: s.food < 2 ? 'low':'', d: mark(dFood, (dFood>0?'+':'')+Math.round(dFood)+'가마', 0.4), pop: pop(dFood,0.4)},
+      {i:'건강', v:Math.round(s.pc.health), cls: s.pc.health < 30 ? 'low':'high', d: mark(dHealth, (dHealth>0?'+':'')+Math.round(dHealth), 0.4), pop: pop(dHealth,0.4)},
+      {i:'명성', v:Math.round(s.pc.fame), cls:'', d: mark(dFame, (dFame>0?'+':'')+Math.round(dFame), 0.4), pop: pop(dFame,0.4)},
+      {i:'명예', v:Math.round(s.pc.honor), cls: s.pc.honor < 20?'low':'', d: mark(dHonor, (dHonor>0?'+':'')+Math.round(dHonor), 0.4), pop: pop(dHonor,0.4)},
+      {i:'수배', v:Math.round(s.wanted), cls: s.wanted > 0 ? 'warn':'', d:'', pop:''},
+      {i:'부채', v: s.debt > 0 ? moneyCompact(s.debt) : '—', cls: s.debt > 0 ? 'warn':'', d:'', pop:''},
+      {i:'인연', v: (s.statsLife.figures||0) + '명', cls:'', d:'', pop:''}
     ];
     document.getElementById('resbar').innerHTML = chips.map(c=>
-      `<div class="chip ${c.cls}"><i>${c.i}</i><b>${c.v}</b></div>`
+      `<div class="chip ${c.cls} ${c.pop}"><i>${c.i}</i><b>${c.v}</b>${c.d||''}</div>`
     ).join('');
+    UI._prevSnap = cur;
     const nb = document.getElementById('btn-next');
     if(nb){
       nb.classList.toggle('ready', s.ap <= 0 && !s.ended);
@@ -405,7 +438,7 @@ const UI = {
       const need = a.id==='focus' ? 2 : 1;
       const free = (a.id==='figures' || a.id==='focus');
       const dis = (!afford || s.ap < (a.id==='figures'?1:need)) ? 'disabled' : '';
-      const cost = a.cost ? moneyText(a.cost) : '무료';
+      const cost = a.costLabel || (a.cost ? moneyText(a.cost) : '무료');
       return `<button class="act" data-do="${hub}:${a.id}" ${dis}>
         <div><div class="an">${a.name}</div><div class="ad">${a.desc}</div></div>
         <div class="ac">${afford?cost:'<span class="bad">부족</span>'}<span class="cost">${free?(a.id==='focus'?'행동 2':'창 열기'):'행동 1'}</span></div>
@@ -457,6 +490,8 @@ const UI = {
     const f = FIG_MAP[id];
     if(!f) return;
     const fs = figState(id);
+    const lastLine = fs.lastLine ? `
+        <div class="fig-voice"><p>“${UI.esc(fs.lastLine)}”</p><span class="fv-who">— ${UI.esc(f.name)}</span></div>` : '';
     const fv = figList().find(x=>x.id===id) || {};
     const tier = bondTier(fs);
     const bondText = tier>=2 ? f.bond[Math.min(tier-2,3)] : (fs.met ? '아직 서로를 알아 가는 중이다.' : '만나지 못했다.');
@@ -500,6 +535,7 @@ const UI = {
             <div class="small dim">${UI.esc(bondText)}</div>
           </div>
         </div>
+        ${lastLine}
         <div class="kv mt12">
           <div class="k"><i>성향</i><b style="font-size:12px">${UI.esc(f.like)}</b></div>
           <div class="k"><i>활동</i><b style="font-size:12px">${f.y[0]}—${f.y[1]}</b></div>
@@ -742,17 +778,32 @@ const UI = {
   },
 
   /* ---------- 사건 ---------- */
+  choiceOdds(c){
+    const e = c && c.effects; if(!e) return '';
+    if(e.check){
+      const p = rollStatP(e.check.stat, e.check.diff);
+      return `성공 가능성 약 ${Math.round(p*100)}%`;
+    }
+    if(e.risk) return `위험 ${Math.round(e.risk.p*100)}%`;
+    return '';
+  },
+
   openEvent(ev){
     UI.lastEvent = ev;
     const isFig = !!ev.figId;
+    UI.flash();
     const body = `
       <div class="event-art"><span class="glyph">${ev.glyph||'史'}</span><span class="yr">${ev.y}</span></div>
       <h4 class="ev-title">${UI.esc(ev.title)}</h4>
       <p class="ev-text">${UI.esc(ev.text)}</p>
       <div class="choices">
-        ${ev.choices.map((c,i)=>`<button class="choice ${c.hint&&c.hint.indexOf('위험')>=0?'risk':''}" data-choice="${i}">
-          <b>${UI.esc(c.label)}</b>${c.hint?`<small>${UI.esc(c.hint)}</small>`:''}
-        </button>`).join('')}
+        ${ev.choices.map((c,i)=>{
+          const odds = UI.choiceOdds(c);
+          const risky = (c.hint&&c.hint.indexOf('위험')>=0) || (c.effects&&c.effects.risk);
+          return `<button class="choice ${risky?'risk':''}" data-choice="${i}">
+          <b>${UI.esc(c.label)}</b>${c.hint?`<small>${UI.esc(c.hint)}</small>`:''}${odds?`<span class="odds">${odds}</span>`:''}
+        </button>`;
+        }).join('')}
       </div>`;
     UI.open({kicker: ev.kicker || (isFig?'인연의 갈림길':`${ev.y}년 · 역사의 갈림길`), title:'선택', body, foot:null, noClose:true});
     Sound.play('event');
@@ -761,20 +812,23 @@ const UI = {
   eventResult(res, ev, choice){
     const parts = (res.parts||[]).filter(Boolean);
     const outcome = choice.outcome || '';
+    const verdict = parts.find(p=>/^(성공|실패)/.test(p)) || '';
+    const head = outcome || (verdict.startsWith('성공') ? '뜻대로 되었다. 그날의 센이 맞아떨어진 것이다.' : verdict.startsWith('실패') ? '뜻대로 되지 않았다. 세상은 늘 한 수 늦게 움직인다.' : '선택이 기록되었다.');
     const body = `
       <div class="event-art"><span class="glyph">${ev.glyph||'史'}</span><span class="yr">${ev.y}</span></div>
-      <p class="ev-text">${UI.esc(outcome || '선택이 기록되었다.')}</p>
+      <p class="ev-text">${UI.esc(head)}</p>
       ${parts.length?`<div class="list">${parts.map(p=>`<div class="row"><div class="rd">${UI.esc(p)}</div></div>`).join('')}</div>`:''}
       ${res.battle?`<p class="note warn">곧 전투가 시작된다.</p>`:''}
       ${res.died?`<p class="note warn">몸이 버티지 못했다.</p>`:''}
     `;
     UI.open({
-      kicker:`${ev.y}년 · 결과`, title: outcome ? '그 선택의 뒤' : '기록',
+      kicker:`${ev.y}년 · 결과`, title: outcome ? '그 선택의 뒤' : '그날의 결과',
       body, foot:`<button class="btn primary" data-ui="event-done">계속</button>`, noClose:true
     });
   },
 
   eraModal(e){
+    UI.flash();
     const body = `
       <div class="event-art"><span class="glyph">${e.glyph}</span><span class="yr">${e.from}</span></div>
       <p class="ev-text">${e.desc}</p>
@@ -807,10 +861,11 @@ const UI = {
     } else {
       const msg = b.result==='win' ? '이겼다.' : b.result==='lose' ? '패했다. 몸에 상처가 남았다.' : '싸움을 피했다.';
       foot = `<button class="btn primary" data-ui="battle-done">계속</button>`;
-      tactics = `<p class="note">${msg}</p>`;
+      const loot = (b.cfg.reward && b.result==='win') ? Object.keys(b.cfg.reward).filter(k=>['money','fame','honor'].includes(k)).map(k=>k==='money'?`자금 +${moneyText(b.cfg.reward[k])}`:k==='fame'?`명성 +${b.cfg.reward[k]}`:`명예 +${b.cfg.reward[k]}`) : [];
+      tactics = `<p class="note">${msg}</p>${loot.length?`<div class="battle-loot">${loot.map(x=>`<span>${UI.esc(x)}</span>`).join('')}</div>`:''}`;
     }
     UI.open({
-      kicker:`전투 · ${b.round}/${b.maxRounds}합`, title:b.cfg.title,
+      kicker:`전투 · ${Math.min(b.round,b.maxRounds)}/${b.maxRounds}합`, title:b.cfg.title,
       sub:b.cfg.desc, noClose:true, foot,
       body:`
         <div class="battle-top">

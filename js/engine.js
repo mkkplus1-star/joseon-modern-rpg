@@ -66,6 +66,40 @@ function moneyCompact(units){
   return sign + fmtNum(Math.round(a)) + (era().moneyLabel==='냥'?'냥':'원');
 }
 function moneyShort(units){ return moneyText(units); }
+
+/* ---------------- 곡식 시세 ----------------
+   생활비와 같은 단위(units)로 계산한다. 해마다 값이 오르내리고,
+   흉년(flags.hunger)에는 값이 뛴다. UI는 5가마 단위로 사고판다.
+------------------------------------------------ */
+const GRAIN_BASE = {joseon:0.30, gae:0.33, empire:0.35, colonial:0.38, liberation:0.34, industrial:0.32, modern:0.30, ai:0.29};
+function grainPrice(){
+  const s = G.state; if(!s) return 0.32;
+  const base = GRAIN_BASE[s.era] || 0.32;
+  const wave = Math.sin((s.year*7 + s.month*0.6) * 0.7) * 0.16;
+  const hunger = (s.flags.hunger ? 0.28 : 0) + (s.flags.harvest ? -0.12 : 0);
+  return Math.round(base * (1 + wave + hunger) * 100) / 100;
+}
+function grainMood(){
+  const s = G.state;
+  const p = grainPrice(), base = GRAIN_BASE[s.era] || 0.32;
+  if(p > base*1.22) return '흉년이라 값이 뛰었다';
+  if(p < base*0.86) return '풍년이라 값이 싸다';
+  return '값이 평년과 비슷하다';
+}
+function buyGrain(n){
+  const s = G.state; if(!s) return {ok:false};
+  const price = grainPrice(), cost = price*n;
+  if(s.money < cost) return {ok:false, msg:`자금이 모자란다. (${moneyText(cost)} 필요)`, parts:[]};
+  s.money -= cost; s.food += n;
+  return {ok:true, text:`장에서 쌀 ${n}가마를 샀다. ${grainMood()}.`, parts:[`자금 -${moneyText(cost)}`,`식량 +${n}가마`], tone:''};
+}
+function sellGrain(n){
+  const s = G.state; if(!s) return {ok:false};
+  if(s.food < n) return {ok:false, msg:`팔 곡식이 모자란다. (보유 ${Math.floor(s.food)}가마)`};
+  const price = grainPrice()*0.86, gain = price*n;
+  s.food -= n; s.money += gain;
+  return {ok:true, text:`남는 곡식 ${n}가마를 장에 내다 팔았다. ${grainMood()}.`, parts:[`식량 -${n}가마`,`자금 +${moneyText(gain)}`], tone:''};
+}
 function dateText(){ return `${G.state.year}년 ${G.state.month}월`; }
 function childAge(c){ return G.state.year - c.birthYear; }
 function household(){
@@ -97,6 +131,8 @@ function newGame(cfg){
       given:cfg.given || '무명',
       name:(cfg.surname||'이') + (cfg.given||'무명'),
       gender:cfg.gender || 'm',
+      originId:origin.id,
+      originName:origin.name,
       birthYear, age:cfg.age || 22,
       stats, health:88 + ri(-4,8),
       fame:origin.fame, honor:origin.honor,
@@ -282,6 +318,7 @@ function figAct(id, kind){
     fs.aff = clamp(fs.aff + ri(10,18), 0, 100);
     fs.trust = clamp(fs.trust + ri(4,9), 0, 100);
     fs.lastYear = s.year;
+    fs.lastLine = f.lines[0];
     s.statsLife.figures++;
     const line = f.lines[0];
     logMsg(`${f.name}을(를) 만났다. “${line}”`, 'hist');
@@ -297,6 +334,7 @@ function figAct(id, kind){
     fs.trust = clamp(fs.trust + gt, 0, 100);
     fs.count++; fs.lastYear = s.year;
     const line = f.lines[fs.count % f.lines.length];
+    fs.lastLine = line;
     logMsg(`${f.name}과(와) 이야기를 나눴다. “${line}”`, '');
     const parts = [`호감 +${ga}`, `신뢰 +${gt}`];
     const tierNow = bondTier(fs);
@@ -310,6 +348,7 @@ function figAct(id, kind){
     fs.aff = clamp(fs.aff + ri(10,16), 0, 100);
     fs.trust = clamp(fs.trust + ri(2,5), 0, 100);
     fs.lastYear = s.year;
+    fs.lastLine = f.giftLine;
     logMsg(`${f.name}에게 선물을 드렸다. ${f.giftLine}`, 'good');
     const tierNow = bondTier(fs);
     if(tierNow > before) logMsg(`— ${f.name}과(와) ${BOND_TIERS[tierNow].name}이 되었다. ${f.bond[Math.min(tierNow-2,3)]||''}`, 'gold');
@@ -323,6 +362,7 @@ function figAct(id, kind){
     fs.trust = clamp(fs.trust + jt, 0, 100);
     fs.aff = clamp(fs.aff + ja, 0, 100);
     fs.lastYear = s.year;
+    fs.lastLine = f.jointLine;
     let parts = [`신뢰 +${jt}`];
     const field = f.field;
     const fieldFx = {
@@ -439,7 +479,13 @@ function applyEffects(e, depth){
     const ok = rollStat(e.check.stat, e.check.diff);
     const sub = ok ? e.check.success : e.check.fail;
     const subParts = applyEffects(sub, depth+1);
-    parts.push(`${ok?'성공':'실패'} · ${ok ? (e.check.successText||'') : (e.check.failText||'')}`);
+    const pickText = v => Array.isArray(v) ? pick(v) : v;
+    const defOk = ['일이 뜻대로 풀렸다.','손끝이 가볍게 움직였다.','짐작이 맞았다.','한 번의 판단이 값을 했다.'];
+    const defNo = ['일이 어긋났다.','생각보다 세상은 만만치 않다.','한 수 물렀다.','틀린 것은 판단이 아니라 때였다.'];
+    const okSrc = e.check.successText !== undefined ? e.check.successText : e.successText;
+    const noSrc = e.check.failText !== undefined ? e.check.failText : e.failText;
+    const txt = ok ? (pickText(okSrc) || pick(defOk)) : (pickText(noSrc) || pick(defNo));
+    parts.push(`${ok?'성공':'실패'} · ${txt}`);
     if(subParts.length) parts.push(...subParts);
   }
   if(e.risk && !depth){
@@ -454,8 +500,9 @@ function applyEffects(e, depth){
   return parts;
 }
 
-function rollStat(statKey, diff){
+function rollStatP(statKey, diff){
   const s = G.state;
+  if(!s) return 0.5;
   const v = s.pc.stats[statKey] || 0;
   let bonus = 0;
   if(statKey === 'trd' && s.flags.marketTip) bonus += 6;
@@ -465,11 +512,12 @@ function rollStat(statKey, diff){
   if(statKey==='trd') bonus += (s.rel.merchant||0)/10;
   if(statKey==='int') bonus += (s.rel.court||0)/12;
   if(statKey==='mar') bonus += (s.rel.military||0)/10;
-  // 국가 안정도 보정: 안정도 50 기준 ±3 정도
   const nat = nationView();
   const natMod = (nat.stability - 50)/16;
-  const p = clamp(0.62 + (v + bonus - diff + natMod)/34, 0.15, 0.95);
-  return chance(p);
+  return clamp(0.62 + (v + bonus - diff + natMod)/34, 0.15, 0.95);
+}
+function rollStat(statKey, diff){
+  return chance(rollStatP(statKey, diff));
 }
 
 function addAsset(a){
@@ -584,46 +632,66 @@ function hubActions(hub){
 
   if(hub==='work'){
     add('job','일자리를 구한다','이 시대의 일자리에 지원한다 (무료)', 0, ()=>tryBestJob());
+    add('buyfood','곡식을 산다',`쌀 1가마 ${moneyText(grainPrice())} · 5가마를 산다 (${grainMood()})`, 0, ()=>{
+      const r = buyGrain(5);
+      return finish(r.text || r.msg, r.parts || [], r.ok ? '' : 'bad');
+    }, {costLabel:`−${moneyText(grainPrice()*5)}`});
+    add('sellfood','곡식을 판다','남는 곡식을 장에 내다 (3가마)', 0, ()=>{
+      const r = sellGrain(3);
+      return finish(r.text || r.msg, r.parts || [], r.ok ? 'good' : 'bad');
+    }, {costLabel:`+${moneyText(grainPrice()*0.86*3)}`});
     add('trade','장사를 한다','값을 읽고 사고판다', 0.4, ()=>{
       const e = {check:{stat:'trd', diff:26, success:{money:rf(1.8,3.8), fame:1}, fail:{money:-0.6, health:-1},
-        successText:'값싼 물건을 제때 사서 비싸게 넘겼다.', failText:'값이 내려 손해를 봤다.'}};
+        successText:['값싼 물건을 제때 사서 비싸게 넘겼다.','장이 끝나기 직전에 값을 맞춰 남겼다.','소문을 믿고 사 둔 무명이 제값을 받았다.','흥정 끝에 웃돈을 붙여 넘겼다.'],
+        failText:['값이 내려 손해를 봤다.','사고 나니 값이 꺾였다. 셈이 틀렸다.','장꾼들의 값을 따라가다 떼였다.','흥정이 길어져 좋은 때를 놓쳤다.']}};
       const p = applyEffects(e);
       if(s.flags.marketTip){ s.flags.marketTip = 0; logMsg('시세 정보가 도움이 되었다.', 'gold'); }
-      return finish('장시를 한 바퀴 돌았다.', p, '');
+      return finish(pick(['광주리 하나를 들고 장시를 한 바퀴 돌았다.','좌판 사이를 오가며 값을 눈에 담았다.','저울 앞에 앉아 하루를 보냈다.']), p, '');
     });
     add('labor','몸으로 일한다','품을 팔아 현금을 만든다', 0, ()=>{
-      const e = {check:{stat:'vit', diff:19, success:{money:1.0, health:-4}, fail:{health:-6}},
+      const e = {check:{stat:'vit', diff:19, success:{money:1.0, health:-4}, fail:{health:-6},
+        successText:['짐을 지고 언덕을 열 번 올랐다. 품삯이 두둑하다.','장터 하역을 맡아 땀값을 받았다.','남의 집 담장을 고쳐 주고 삯을 받았다.'],
+        failText:['일감을 찾지 못해 발만 부르텄다.','허리를 다쳐 반나절 만에 멈췄다.','품을 판 주인이 값을 깎았다.']},
         risk:{p:.06, health:-8}};
-      return finish('짐을 지고 하루를 보냈다.', applyEffects(e), '');
+      const p = applyEffects(e);
+      return finish(pick(['새벽부터 저물 때까지 몸을 썼다.','무거운 섬돌을 옮기다 손바닥이 터졌다.','하루 품을 팔아 동전을 쥐었다.']), p, '');
     });
     add('invest','돈을 굴린다','주식·채권·땅에 돈을 건다', 1.6, ()=>{
       const early = ['joseon','gae','empire','colonial','liberation'].includes(town);
       const e = {check:{stat:'int', diff:28, success: early?{money:rf(1.8,4)}:{stocks:rf(1.8,3.6)}, fail:{money:-1.2},
-        successText:'흐름을 읽고 값을 남겼다.', failText:'고점에 들어가 물렸다.'}};
-      return finish('창구에 주문을 넣었다.', applyEffects(e), '');
+        successText:['흐름을 읽고 값을 남겼다.','남들이 팔 때 사 두었다. 그것이 값을 했다.','남의 말을 듣지 않은 것이 약이 되었다.'],
+        failText:['고점에 들어가 물렸다.','값이 내릴 줄 모르고 버티다 손을 놓았다.','소문 하나에 기대를 걸었는데, 소문이었다.']}};
+      const p = applyEffects(e);
+      return finish(pick(['창구에 주문을 넣었다.','이자를 계산해 보니 손가락이 저렸다.','저녁까지 값을 적어 두었다.']), p, '');
     });
     add('venture','사업을 일군다','가게·공장·땅을 마련한다', 4, ()=>{
       const e = {check:{stat:'trd', diff:32, success:{asset:makeShopAsset(), fame:1}, fail:{money:-3},
-        successText:'새 사업이 자리를 잡았다.', failText:'자본만 태우고 문을 닫았다.'}, risk:{p:.12, money:-2, text:'거래처가 부도났다.'}};
-      return finish('사업 서류에 서명했다.', applyEffects(e), 'hist');
+        successText:['새 사업이 자리를 잡았다.','간판을 걸자 첫 손님이 들어왔다.','주인 없는 자리를 먼저 잡았다. 그것이 승부였다.'],
+        failText:['자본만 태우고 문을 닫았다.','세 들어온 가게가 한 철을 못 버텼다.','장부가 끝내 맞지 않았다.']}, risk:{p:.12, money:-2, text:'거래처가 부도났다.'}};
+      return finish(pick(['사업 서류에 서명했다.','창고 열쇠를 받아 들었다.','시장 통에 이름 석 자를 걸었다.']), applyEffects(e), 'hist');
     });
   }
 
   if(hub==='train'){
     add('study','글과 기술을 익힌다','지략을 기른다', 0.3, ()=>{
-      return finish('촛불을 켜고 책을 폈다.', applyEffects({stat:{int:ri(1,3)}, health:-1}), 'good');
+      const p = applyEffects({stat:{int:ri(1,3)}, health:-1});
+      return finish(pick(['촛불을 켜고 책을 폈다.','새로 들어온 책장을 밤새 넘겼다.','남의 글을 베껴 쓰다 손목이 아팠다.']), p, 'good');
     });
     add('drill','몸을 단련한다','무예와 체력을 기른다', 0.2, ()=>{
-      return finish('땀을 흘려 몸을 만들었다.', applyEffects({stat:{mar:1, vit:1}, health:-2}), 'good');
+      const p = applyEffects({stat:{mar:1, vit:1}, health:-2});
+      return finish(pick(['땀을 흘려 몸을 만들었다.','활을 쏘다 어깨가 저렸다.','빈터에서 맨손으로 허공을 쳤다.']), p, 'good');
     });
     add('heal','몸을 돌본다','약을 짓고 치료를 받는다', 1.0, ()=>{
       const gain = s.pc.health < 40 ? ri(30,42) : ri(18,26);
-      return finish('의원의 문을 두드렸다.', applyEffects({health:gain}), 'good');
+      const p = applyEffects({health:gain});
+      return finish(pick(['의원·의사의 문을 두드렸다.','약방에서 쓴 약을 지어 먹었다.','뜸을 뜨고 하루를 누워 지냈다.']), p, 'good');
     });
     add('exam','시험·자격에 도전한다','지략으로 이름을 얻는다', 0.8, ()=>{
       const e = {check:{stat:'int', diff:31, success:{fame:5, honor:3, money:1, flags:{educated:1}},
-        fail:{fame:-1, health:-2}, successText:'합격자 명단에 이름이 올랐다.', failText:'낙방했다. 책을 덮을 수는 없었다.'}};
-      return finish('시험장에 들어섰다.', applyEffects(e), 'hist');
+        fail:{fame:-1, health:-2},
+        successText:['합격자 명단에 이름이 올랐다.','답안이 채점관의 눈에 들었다.','마지막 문제에서 손이 멈추지 않았다.'],
+        failText:['낙방했다. 책을 덮을 수는 없었다.','답안이 중간에 엉켰다.','한 문제 차이로 이름이 빠졌다.']}};
+      return finish(pick(['시험장에 들어섰다.','붓을 적셔 이름을 썼다.','새벽에 장원 난을 기다렸다.']), applyEffects(e), 'hist');
     });
   }
 
@@ -631,16 +699,16 @@ function hubActions(hub){
     add('network','사람들을 만난다','새로운 인연을 만든다', 0.2, ()=>{
       const ok = rollStat('net', 23);
       if(ok){ const c = makeContact(); addContact(c); logMsg(`${c.name}(${c.role})과 인연이 닿았다.`, 'good'); }
-      return {text: ok ? '술자리에서 쓸 만한 사람을 알게 되었다.' : '어색한 자리였다. 아무도 기억하지 못할 것이다.', tone: ok?'good':''};
+      return {text: ok ? pick(['술자리에서 쓸 만한 사람을 알게 되었다.','뜬금없는 자리였는데, 명함이 하나 늘었다.','누군가 내 이름을 기억하고 있었다.']) : pick(['어색한 자리였다. 아무도 기억하지 못할 것이다.','빈 탁자에 앉아 국만 먹다 나왔다.','말을 걸 사람을 찾지 못했다.']), tone: ok?'good':''};
     });
     add('gossip','소문을 듣는다','세상의 값과 움직임을 읽는다', 0.3, ()=>{
       const ok = rollStat('int', 21);
       if(ok){
-        const tips = ['어느 상회가 곧 문을 닫는다더라.','북쪽에서 곡식이 들어온다더라.','새로 생긴 관청에 사람을 구한다더라.','어느 집안이 혼처를 찾고 있다더라.'];
+        const tips = ['어느 상회가 곧 문을 닫는다더라.','북쪽에서 곡식이 들어온다더라.','새로 생긴 관청에 사람을 구한다더라.','어느 집안이 혼처를 찾고 있다더라.','값이 오른다는 말만 돌고 물건은 없다더라.'];
         s.flags.marketTip = 1;
         logMsg('소문: ' + pick(tips), 'gold');
       }
-      return {text: ok ? '술잔 너머로 쓸 만한 이야기가 들려왔다.' : '술값만 나갔다.', tone: ok?'gold':''};
+      return {text: ok ? pick(['술잔 너머로 쓸 만한 이야기가 들려왔다.','옆자리 사내가 목소리를 낮추고 말했다.','값에 관한 말이 두 번 나왔다. 그것을 기억했다.']) : pick(['술값만 나갔다.','소문은 많고 사실은 없었다.','웃음소리만 듣고 돌아왔다.']), tone: ok?'gold':''};
     });
     add('figures','역사 인물을 만난다','시대의 사람과 인연을 쌓는다', 0, ()=>{
       return {text:'시대의 사람들을 찾아 나섰다.', tone:'hist', modal:'figures'};
@@ -654,11 +722,18 @@ function hubActions(hub){
         return {text:`${s.courtship.name}. ${s.courtship.className} 집안의 사람이다. 다시 만나면 가까워질 수 있다.`, tone:'gold'};
       }
       const c = s.courtship;
-      const gain = ri(10,18) + (s.flags.gift? 10:0);
+      const giftBonus = s.flags.gift ? 10 : 0;
+      const gain = ri(10,18) + giftBonus;
       if(s.flags.gift){ s.flags.gift = 0; }
       c.affection = clamp(c.affection + gain, 0, 100);
       logMsg(`${c.name}과(와) 가까워졌다. 호감 ${c.affection}`, 'good');
-      return {text:`${c.name}, 미소를 지었다. (호감 ${c.affection}/100)`, tone:'good'};
+      const mood = giftBonus ? `${c.name}이(가) 선물을 받고 얼굴을 붉혔다.` : pick([
+        `${c.name}, 웃다가 고개를 숙였다.`,
+        `${c.name}이(가) 오늘은 먼저 말을 걸었다.`,
+        `${c.name}의 손끝이 내 소매에 스쳤다. 그대로 걸었다.`,
+        `${c.name}이(가) 내 이야기에 웃음을 터뜨렸다.`
+      ]);
+      return {text:`${mood} (호감 ${c.affection}/100)`, tone:'good'};
     });
     add('match','혼인을 중매한다','집안끼리 혼사를 맺는다', 2.2, ()=>{
       if(s.family.spouse) return {text:'이미 배우자가 있다.', tone:''};
@@ -683,8 +758,9 @@ function hubActions(hub){
     });
     add('gov','관청에 청탁한다','돈과 인맥으로 일을 처리한다', 1.4, ()=>{
       const e = {check:{stat:'net', diff:25, success:{rel:{court:6}, wanted:3, fame:1}, fail:{wanted:8, honor:-1},
-        successText:'인사가 웃으며 서류를 넘겨받았다.', failText:'돈만 받고 모른 척했다.'}};
-      return finish('관청의 뒷문을 두드렸다.', applyEffects(e), '');
+        successText:['인사가 웃으며 서류를 넘겨받았다.','서류가 책상 아래로 사라지고, 다른 서류가 올라왔다.','말없이 은근한 봉투가 오갔다.'],
+        failText:['돈만 받고 모른 척했다.','서류는 반려되고 이름만 남았다.','문전에서 되돌아섰다.']}};
+      return finish(pick(['관청의 뒷문을 두드렸다.','저녁 무렵 관아 뒤를 찾았다.','해 진 뒤에 담장 아래서 누군가를 만났다.']), applyEffects(e), '');
     });
     add('cause','시국에 참여한다','시대의 싸움에 몸을 둔다', 0.4, ()=>{
       const map = {
@@ -701,9 +777,11 @@ function hubActions(hub){
       return finish(v.text, applyEffects(v.e), 'hist');
     });
     add('press','언론에 글을 쓴다','지략으로 여론을 만든다', 0.3, ()=>{
-      const e = {check:{stat:'int', diff:27, success:{fame:3, money:1}, fail:{fame:-1, money:-0.3}},
+      const e = {check:{stat:'int', diff:27, success:{fame:3, money:1}, fail:{fame:-1, money:-0.3},
+        successText:['글이 지면에 실리고 사람들 입에 올랐다.','편집장이 다음 원고를 청했다.','누군가 그 글을 베껴 붙였다.'],
+        failText:['원고가 반려되고 돌아왔다.','지면은 다른 이야기로 채워졌다.','글이 짧아 뜻이 흐려졌다.']},
         risk:{p:['empire','colonial'].includes(town)?0.16:0.04, wanted:6, text:'글이 검열에 걸렸다.'}};
-      return finish('원고지를 폈다.', applyEffects(e), '');
+      return finish(pick(['원고지를 폈다.','새벽까지 한 문장을 고쳤다.','신문사 문을 두드렸다.']), applyEffects(e), '');
     });
     if(['gae','empire','colonial','liberation'].includes(town)){
       add('under','비밀 조직과 연계한다','은밀한 사람들을 돕는다', 1.2, ()=>{
@@ -717,10 +795,12 @@ function hubActions(hub){
 
   if(hub==='family'){
     add('rest','쉰다','집에서 몸을 돌본다', 0, ()=>{
-      return finish('마루에 누워 하루를 보냈다.', applyEffects({health:ri(8,14)}), 'good');
+      const p = applyEffects({health:ri(8,14)});
+      return finish(pick(['마루에 누워 하루를 보냈다.','문을 닫고 저녁까지 잠들었다.','바람이 좋은 날, 마당에 앉아 해를 쬐었다.']), p, 'good');
     });
     add('together','가족과 시간을 보낸다','아이를 돌보고 어른을 모신다', 0, ()=>{
-      return finish('아이의 머리를 쓰다듬었다.', applyEffects({honor:1, childEdu:1, health:2}), '');
+      const p = applyEffects({honor:1, childEdu:1, health:2});
+      return finish(pick(['아이의 머리를 쓰다듬었다.','어른의 이야기를 끝까지 들었다.','식구들과 한 상에 앉아 밥을 나눴다.']), p, '');
     });
     add('teach','자녀를 가르친다','교육과 인성을 기른다', 1.2, ()=>{
       const c = pickChild();
@@ -1191,6 +1271,12 @@ function tick(opts){
     const sp = applyEffects(se.effects || {});
     logMsg('세상 소식: ' + se.text, '');
     if(sp.length) logMsg(sp.join(' · '), '');
+  }
+
+  // 풍흉 표시 (3월에 그 해의 작황이 정해진다)
+  if(s.month === 3 && !out.event){
+    s.flags.harvest = chance(0.62) ? 1 : 0;
+    s.flags.hunger = !s.flags.harvest && chance(0.4) ? 1 : 0;
   }
 
   // 인연의 안부

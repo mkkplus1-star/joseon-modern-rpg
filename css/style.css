@@ -757,3 +757,86 @@ body[data-theme="modern"] .hub .hglyph,body[data-theme="ai"] .hub .hglyph{border
 @media (max-width:759px){
   .hubs .hub:last-child:nth-child(odd){grid-column:1 / -1;}
 }
+
+/* ==========================================================================
+   손맛 · 피드백 강화 (2026 개편 2차)
+   수치 변화의 즉각적 피드백, 판정 확률 표시, 인물 대사, 장면 전환 연출
+   ========================================================================== */
+
+/* HUD 칩: 값이 바뀌면 위아래로 튀고, 증감분이 잠깐 떠오른다 */
+.chip{position:relative;transition:border-color .25s ease,background .25s ease;}
+.chip.pop-up{border-color:color-mix(in srgb,var(--good) 55%,var(--line));animation:chipPopUp .55s ease;}
+.chip.pop-down{border-color:color-mix(in srgb,var(--bad) 50%,var(--line));animation:chipPopDown .55s ease;}
+@keyframes chipPopUp{
+  0%{transform:translateY(0);}
+  35%{transform:translateY(-2px);box-shadow:0 0 0 3px color-mix(in srgb,var(--good) 16%,transparent);}
+  100%{transform:translateY(0);}
+}
+@keyframes chipPopDown{
+  0%{transform:translateY(0);}
+  35%{transform:translateY(2px);box-shadow:0 0 0 3px color-mix(in srgb,var(--bad) 14%,transparent);}
+  100%{transform:translateY(0);}
+}
+.chip .delta{
+  position:absolute;right:5px;top:-9px;
+  font-style:normal;font-size:10px;font-weight:800;letter-spacing:-.02em;
+  padding:1px 5px;border-radius:999px;white-space:nowrap;
+  animation:deltaFloat 1.5s ease forwards;
+  pointer-events:none;
+}
+.chip .delta.up{color:#f6fff2;background:var(--good);}
+.chip .delta.down{color:#fff6f4;background:var(--bad);}
+@keyframes deltaFloat{
+  0%{opacity:0;transform:translateY(4px) scale(.9);}
+  18%{opacity:1;transform:translateY(-2px) scale(1);}
+  70%{opacity:1;transform:translateY(-6px);}
+  100%{opacity:0;transform:translateY(-14px);}
+}
+
+/* 선택지의 판정 확률 */
+.choice .odds{
+  display:inline-block;margin-top:5px;font-size:10px;font-weight:700;
+  letter-spacing:.02em;color:var(--accent2);
+  border:1px dashed color-mix(in srgb,var(--accent2) 45%,transparent);
+  border-radius:999px;padding:1px 8px;
+}
+.choice.risk .odds{color:var(--bad);border-color:color-mix(in srgb,var(--bad) 45%,transparent);}
+
+/* 인물이 남긴 한마디 */
+.fig-voice{
+  margin:12px 0 2px;padding:11px 13px 9px;
+  border-left:3px solid var(--accent2);
+  background:linear-gradient(90deg,color-mix(in srgb,var(--accent2) 9%,transparent),transparent 82%);
+  border-radius:0 3px 3px 0;
+  animation:voiceIn .45s ease;
+}
+.fig-voice p{
+  margin:0;font-family:var(--title-font);font-weight:400;
+  font-size:14px;line-height:1.65;color:var(--ink);letter-spacing:-.01em;
+}
+.fig-voice .fv-who{display:block;margin-top:4px;text-align:right;font-size:10.5px;color:var(--dim);}
+@keyframes voiceIn{from{opacity:0;transform:translateX(-4px);}to{opacity:1;transform:none;}}
+
+/* 중요한 장면이 열릴 때 화면이 한 번 빛난다 */
+body.scene-flash .stage{animation:stageFlash .75s ease;}
+@keyframes stageFlash{
+  0%{filter:brightness(1);}
+  18%{filter:brightness(1.06) saturate(1.04);}
+  100%{filter:brightness(1);}
+}
+body.scene-flash::after{
+  content:'';position:fixed;inset:0;pointer-events:none;z-index:60;
+  background:radial-gradient(120% 80% at 50% 0%,color-mix(in srgb,var(--accent) 12%,transparent),transparent 62%);
+  animation:flashFade .75s ease forwards;
+}
+@keyframes flashFade{0%{opacity:0}20%{opacity:1}100%{opacity:0}}
+
+/* 전투 결과의 보상 요약 */
+.battle-loot{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;}
+.battle-loot span{
+  font-size:11px;font-weight:700;color:var(--accent2);
+  border:1px solid color-mix(in srgb,var(--accent2) 40%,transparent);
+  background:color-mix(in srgb,var(--accent2) 8%,transparent);
+  border-radius:999px;padding:2px 9px;
+  animation:chipPopUp .5s ease;
+}

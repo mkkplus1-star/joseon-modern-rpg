@@ -402,12 +402,13 @@ const UI = {
     const money = s.money;
     const body = acts.map(a=>{
       const afford = !a.cost || money >= a.cost;
-      const dis = (!afford || s.ap <= 0) ? 'disabled' : '';
-      const cost = a.cost ? moneyText(a.cost) : '무료';
+      const need = a.id==='focus' ? 2 : 1;
       const free = (a.id==='figures' || a.id==='focus');
+      const dis = (!afford || s.ap < (a.id==='figures'?1:need)) ? 'disabled' : '';
+      const cost = a.cost ? moneyText(a.cost) : '무료';
       return `<button class="act" data-do="${hub}:${a.id}" ${dis}>
         <div><div class="an">${a.name}</div><div class="ad">${a.desc}</div></div>
-        <div class="ac">${afford?cost:'<span class="bad">부족</span>'}<span class="cost">${free?'창 열기':'행동 1'}</span></div>
+        <div class="ac">${afford?cost:'<span class="bad">부족</span>'}<span class="cost">${free?(a.id==='focus'?'행동 2':'창 열기'):'행동 1'}</span></div>
       </button>`;
     }).join('');
     const extra = hub==='state' ? `<p class="note mt8">국가 중점을 정하면 안정도·국방·산업과 열강의 판도가 움직인다. 시대마다 한 번씩 고를 수 있다.</p>` : '';

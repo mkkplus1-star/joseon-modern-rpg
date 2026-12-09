@@ -1,7 +1,0 @@
-# 로컬 검증용 임시 산출물
-/tmp/
-*.log
-.DS_Store
-test-*.mjs
-verify-*.mjs
-playwright-report/
